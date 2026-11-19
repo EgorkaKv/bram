@@ -1,0 +1,150 @@
+import { resolve, sep } from "node:path";
+import {
+  DEFAULT_DAEMON_PORT,
+  HEARTBEAT_MS,
+  type ServerEvent,
+  type PermissionAnswer,
+  type PromptRequest,
+  type SetConfigRequest,
+  type StartSessionRequest,
+} from "@bram/protocol";
+import { launchers } from "./acp/launchers.ts";
+import { SessionManager } from "./acp/session-manager.ts";
+import { HttpError, isTrustedRequest, readJson } from "./http.ts";
+import { ClaudeCodeSource } from "./sources/claude-code/index.ts";
+import { SourceRegistry } from "./sources/registry.ts";
+
+const port = Number(process.env.BRAM_PORT ?? DEFAULT_DAEMON_PORT);
+const daemonId = crypto.randomUUID();
+const DEFAULT_LIMIT = 500;
+const MAX_LIMIT = 5_000;
+
+const registry = new SourceRegistry([new ClaudeCodeSource()]);
+const sessions = new SessionManager(registry, launchers, (event) =>
+  server.publish("events", JSON.stringify(event)),
+);
+
+/** Собранный интерфейс (apps/ui/dist), если он есть: демон отдаёт его сам. */
+const uiDist = resolve(import.meta.dir, "../../ui/dist");
+
+const server = Bun.serve({
+  // Только локально. Удалённые хосты будут ходить через SSH-туннель.
+  hostname: "127.0.0.1",
+  port,
+  routes: {
+    "/api/health": guarded(async () => Response.json({ ok: true })),
+
+    "/api/projects": guarded(async () => Response.json(await registry.listProjects())),
+
+    "/api/projects/:projectId/sessions": guarded(async (req) => {
+      const list = await registry.listSessions(req.params.projectId);
+      if (!list) throw new HttpError(404, "Проект не найден");
+      return Response.json(list);
+    }),
+
+    "/api/projects/:projectId/sessions/:sessionId": guarded(async (req) => {
+      const raw = Number(new URL(req.url).searchParams.get("limit") ?? DEFAULT_LIMIT);
+      const limit = Math.min(Math.max(1, Number.isFinite(raw) ? raw : DEFAULT_LIMIT), MAX_LIMIT);
+      const detail = await registry.readSession(req.params.projectId, req.params.sessionId, { limit });
+      if (!detail) throw new HttpError(404, "Сессия не найдена");
+      return Response.json(detail);
+    }),
+
+    // ── Управление живыми сессиями (ACP) ──
+
+    "/api/live": guarded(async () => Response.json(sessions.state())),
+
+    "/api/sessions": {
+      POST: guarded(async (req) => {
+        const body = await readJson<StartSessionRequest>(req);
+        return Response.json(await sessions.start(body));
+      }),
+    },
+
+    "/api/projects/:projectId/sessions/:sessionId/prompt": {
+      POST: guarded(async (req) => {
+        const { text } = await readJson<PromptRequest>(req);
+        await sessions.send(req.params.projectId, req.params.sessionId, text);
+        return Response.json({ ok: true }, { status: 202 });
+      }),
+    },
+
+    "/api/sessions/:sessionId/cancel": {
+      POST: guarded(async (req) => {
+        await sessions.cancel(req.params.sessionId);
+        return Response.json({ ok: true });
+      }),
+    },
+
+    "/api/sessions/:sessionId/config": {
+      POST: guarded(async (req) => {
+        const { configId, value } = await readJson<SetConfigRequest>(req);
+        await sessions.setConfig(req.params.sessionId, configId, value);
+        return Response.json({ ok: true });
+      }),
+    },
+
+    "/api/permissions/:id": {
+      POST: guarded(async (req) => {
+        const { optionId } = await readJson<PermissionAnswer>(req);
+        sessions.answerPermission(req.params.id, optionId);
+        return Response.json({ ok: true });
+      }),
+    },
+  },
+
+  async fetch(req, server) {
+    if (!isTrustedRequest(req, port)) return new Response("forbidden", { status: 403 });
+    const url = new URL(req.url);
+    if (url.pathname === "/ws") {
+      return server.upgrade(req) ? undefined : new Response("expected websocket", { status: 400 });
+    }
+    if (url.pathname.startsWith("/api/")) return Response.json({ error: "not found" }, { status: 404 });
+    return serveUi(url.pathname);
+  },
+
+  websocket: {
+    open(ws) {
+      ws.subscribe("events");
+      ws.send(JSON.stringify({ type: "hello", daemonId } satisfies ServerEvent));
+    },
+    message() {
+      // Команды идут через HTTP, по WebSocket только события.
+    },
+  },
+});
+
+registry.watch((event) => server.publish("events", JSON.stringify(event)));
+setInterval(() => server.publish("events", JSON.stringify({ type: "heartbeat" } satisfies ServerEvent)), HEARTBEAT_MS);
+
+process.on("SIGINT", () => {
+  sessions.dispose();
+  process.exit(0);
+});
+
+console.log(`bram daemon: http://${server.hostname}:${server.port}`);
+
+function guarded<R extends Request>(handler: (req: R) => Promise<Response>) {
+  return async (req: R) => {
+    if (!isTrustedRequest(req, port)) return new Response("forbidden", { status: 403 });
+    try {
+      return await handler(req);
+    } catch (err) {
+      if (err instanceof HttpError) return Response.json({ error: err.message }, { status: err.status });
+      console.error(err);
+      const message = err && typeof err === "object" && "message" in err ? String(err.message) : String(err);
+      return Response.json({ error: message }, { status: 500 });
+    }
+  };
+}
+
+async function serveUi(pathname: string): Promise<Response> {
+  const target = resolve(uiDist, `.${decodeURIComponent(pathname)}`);
+  if (target !== uiDist && !target.startsWith(uiDist + sep)) return new Response("not found", { status: 404 });
+  const file = Bun.file(target);
+  if (pathname !== "/" && (await file.exists())) return new Response(file);
+  const index = Bun.file(resolve(uiDist, "index.html"));
+  return (await index.exists())
+    ? new Response(index)
+    : new Response("UI не собран: запустите `bun run dev` или `bun run build:ui`", { status: 404 });
+}

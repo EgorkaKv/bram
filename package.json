@@ -1,0 +1,25 @@
+{
+  "name": "bram",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "bun run --filter @bram/daemon --filter @bram/ui dev",
+    "dev:daemon": "bun run --cwd apps/daemon dev",
+    "dev:ui": "bun run --cwd apps/ui dev",
+    "desktop": "bun run --cwd apps/desktop tauri dev",
+    "build:ui": "bun run --cwd apps/ui build",
+    "lint": "eslint .",
+    "typecheck": "tsc -p apps/daemon --noEmit && tsc -p apps/ui --noEmit"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.15.0",
+    "eslint-plugin-solid": "^0.20.0",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.35.0"
+  }
+}

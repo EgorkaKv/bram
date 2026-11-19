@@ -1,0 +1,19 @@
+{
+  "name": "@bram/daemon",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "cd ../.. && bun --watch apps/daemon/src/index.ts",
+    "start": "bun src/index.ts",
+    "build": "bun build src/index.ts --compile --outfile dist/bram-daemon"
+  },
+  "dependencies": {
+    "@agentclientprotocol/claude-agent-acp": "^0.108.1",
+    "@agentclientprotocol/sdk": "^2.8.0",
+    "@bram/protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/bun": "latest"
+  }
+}

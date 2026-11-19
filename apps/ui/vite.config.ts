@@ -1,0 +1,21 @@
+import { defineConfig } from "vite";
+import solid from "vite-plugin-solid";
+
+const daemon = `http://127.0.0.1:${process.env.BRAM_PORT ?? 4317}`;
+
+export default defineConfig({
+  plugins: [solid()],
+  // Tauri ждёт фиксированный порт и сам показывает ошибки.
+  clearScreen: false,
+  server: {
+    port: 5173,
+    strictPort: true,
+    proxy: {
+      "/api": daemon,
+      "/ws": { target: daemon, ws: true },
+    },
+  },
+  build: {
+    target: "es2022",
+  },
+});

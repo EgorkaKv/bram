@@ -1,0 +1,161 @@
+/**
+ * Контракт между демоном и интерфейсом.
+ * Только типы: обе стороны импортируют этот пакет как исходники.
+ */
+
+/** Какой агент породил проект или сессию. Новый агент = новый источник в демоне. */
+export type AgentKind = "claude-code" | "codex" | "gemini";
+
+/** Рабочая директория, в которой запускались агенты. Не обязательно git-репозиторий. */
+export interface ProjectSummary {
+  /** Стабильный id, уникальный в пределах демона. */
+  id: string;
+  agent: AgentKind;
+  /** Реальный путь к директории (или лучшая догадка, если в логах его нет). */
+  cwd: string;
+  name: string;
+  sessionCount: number;
+  /** ISO-время последней активности в любой сессии проекта. */
+  updatedAt: string;
+}
+
+export interface SessionSummary {
+  id: string;
+  projectId: string;
+  agent: AgentKind;
+  title: string;
+  lastPrompt?: string;
+  updatedAt: string;
+  sizeBytes: number;
+}
+
+/** Нормализованный элемент ленты сессии: не зависит от формата конкретного агента. */
+export type SessionItem =
+  | { kind: "user"; id: string; ts?: string; text: string }
+  | { kind: "assistant"; id: string; ts?: string; text: string }
+  | {
+      kind: "tool";
+      id: string;
+      ts?: string;
+      name: string;
+      /** Однострочное описание вызова: команда, путь к файлу, паттерн поиска. */
+      summary: string;
+      /** Полные аргументы (pretty JSON, может быть обрезан). */
+      input: string;
+      output?: string;
+      isError?: boolean;
+    }
+  | { kind: "system"; id: string; ts?: string; text: string };
+
+export interface SessionDetail {
+  summary: SessionSummary;
+  items: SessionItem[];
+  /** Сколько элементов в сессии всего (items может быть хвостом). */
+  totalItems: number;
+}
+
+// ── Живые сессии (управление через ACP) ────────────────────────────
+
+/**
+ * Состояние сессии, к которой демон подключён через ACP.
+ * Ленту сообщений по-прежнему читаем из лога агента, здесь только управление.
+ */
+export type LiveStatus =
+  | "starting" // процесс агента запускается, сессия создаётся/возобновляется
+  | "idle" // готова к следующему сообщению
+  | "running" // агент работает над ходом
+  | "awaiting-permission" // агент ждёт решения человека
+  | "error";
+
+export interface ConfigSelectOption {
+  value: string;
+  name: string;
+  description?: string;
+}
+
+/** Настройка сессии от агента: режим разрешений, модель, усилие и т.д. */
+export interface ConfigOption {
+  id: string;
+  name: string;
+  category?: string;
+  currentValue: string;
+  options: ConfigSelectOption[];
+}
+
+export interface LiveSession {
+  sessionId: string;
+  projectId: string;
+  agent: AgentKind;
+  cwd: string;
+  status: LiveStatus;
+  error?: string;
+  config: ConfigOption[];
+}
+
+export type PermissionOptionKind = "allow_once" | "allow_always" | "reject_once" | "reject_always";
+
+/** Агент спрашивает разрешения. Висит, пока человек не ответит. */
+export interface PermissionRequest {
+  id: string;
+  sessionId: string;
+  projectId: string;
+  title: string;
+  /** Тип действия по ACP: read, edit, execute, fetch... */
+  kind?: string;
+  /** Аргументы действия (pretty JSON, может быть обрезан). */
+  input?: string;
+  options: { id: string; name: string; kind: PermissionOptionKind }[];
+  createdAt: string;
+}
+
+export interface LiveState {
+  sessions: LiveSession[];
+  permissions: PermissionRequest[];
+}
+
+// ── Запросы UI → демон ─────────────────────────────────────────────
+
+/** Новая сессия: в существующем проекте (projectId) или в любой папке (cwd). */
+export interface StartSessionRequest {
+  agent?: AgentKind;
+  projectId?: string;
+  cwd?: string;
+  prompt: string;
+  /** Значения настроек при старте, например { mode: "bypassPermissions" }. */
+  config?: Record<string, string>;
+}
+
+export interface StartSessionResponse {
+  sessionId: string;
+  projectId: string;
+}
+
+export interface PromptRequest {
+  text: string;
+}
+
+export interface SetConfigRequest {
+  configId: string;
+  value: string;
+}
+
+/** optionId отсутствует = отклонить запрос (cancelled). */
+export interface PermissionAnswer {
+  optionId?: string;
+}
+
+/** События, которые демон пушит по WebSocket. */
+export type ServerEvent =
+  /** Первое сообщение после подключения. Новый daemonId = демон перезапущен. */
+  | { type: "hello"; daemonId: string }
+  /** Раз в HEARTBEAT_MS: по пропаже клиент понимает, что соединение мертво (прокси, туннели). */
+  | { type: "heartbeat" }
+  | { type: "session-changed"; projectId: string; sessionId: string }
+  | { type: "projects-changed" }
+  | { type: "live-changed"; session: LiveSession }
+  | { type: "live-removed"; sessionId: string }
+  | { type: "permission-requested"; request: PermissionRequest }
+  | { type: "permission-resolved"; id: string; sessionId: string };
+
+export const DEFAULT_DAEMON_PORT = 4317;
+export const HEARTBEAT_MS = 10_000;
