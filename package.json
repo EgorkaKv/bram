@@ -12,6 +12,7 @@
     "dev:ui": "bun run --cwd apps/ui dev",
     "desktop": "bun run --cwd apps/desktop tauri dev",
     "build:ui": "bun run --cwd apps/ui build",
+    "deploy:vm": "bash scripts/deploy-vm.sh",
     "lint": "eslint .",
     "typecheck": "tsc -p apps/daemon --noEmit && tsc -p apps/ui --noEmit"
   },

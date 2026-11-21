@@ -1,13 +1,14 @@
 import type { SessionSummary, WorkingEntry } from "@bram/protocol";
-import { createMemo, createResource, createSignal, For, type JSX, Show } from "solid-js";
+import { createMemo, createSignal, For, type JSX, Show } from "solid-js";
 import { createStore } from "solid-js/store";
-import { api } from "../api.ts";
 import type { OpenFn } from "../App.tsx";
 import { connected, live } from "../live.ts";
 import { ATTENTION, isUrgent, stateOf, type UiState } from "../state.ts";
 import { ago } from "../time.ts";
 import { projectName, sessionTitle } from "../titles.ts";
-import { drop, hideProject, isConductor, showProject, take, useChildren, useProjectSessions, workingProjects } from "../workspace.ts";
+import { drop, hideProject, isConductor, take, useChildren, useProjectSessions, workingProjects } from "../workspace.ts";
+import { HostBadges } from "./HostBadges.tsx";
+import { ProjectChoices } from "./ProjectChoices.tsx";
 import { StatusDot } from "./StatusDot.tsx";
 
 const RAIL_KEY = "bram.rail";
@@ -83,6 +84,7 @@ export function Folders(props: { openIds: string[]; onOpen: OpenFn; onHome: () =
             class={`conn ${connected() ? "on" : "off"}`}
             title={connected() ? "Демон подключён" : "Нет связи с демоном"}
           />
+          <HostBadges />
           <button class="icon" onClick={() => setRailOpen(false)} title="Свернуть в полоску">
             «
           </button>
@@ -102,7 +104,7 @@ export function Folders(props: { openIds: string[]; onOpen: OpenFn; onHome: () =
               />
             )}
           </For>
-          <AddProject />
+          <AddProject onOpen={props.onOpen} />
         </div>
       </aside>
     </Show>
@@ -335,16 +337,9 @@ function HistoryRow(props: { s: SessionSummary; selected: boolean; onOpen: OpenF
 }
 
 /** «+ Проект»: любой проект → его папка с историей, откуда сессию берут в работу. */
-function AddProject() {
+function AddProject(props: { onOpen: OpenFn }) {
   const [open, setOpen] = createSignal(false);
   const [filter, setFilter] = createSignal("");
-  const [projects] = createResource(() => open() || undefined, () => api.projects());
-  const list = () => {
-    const q = filter().trim().toLowerCase();
-    return (projects.latest ?? [])
-      .filter((p) => !workingProjects().includes(p.id))
-      .filter((p) => !q || `${p.name} ${p.cwd}`.toLowerCase().includes(q));
-  };
   return (
     <div class="add-project">
       <button class="row muted-row" onClick={() => setOpen(!open())}>
@@ -362,21 +357,15 @@ function AddProject() {
             value={filter()}
             onInput={(e) => setFilter(e.currentTarget.value)}
           />
-          <For each={list()} fallback={<div class="calm">{projects.loading ? "Загрузка…" : "Нет проектов"}</div>}>
-            {(p) => (
-              <button
-                title={p.cwd}
-                onClick={() => {
-                  showProject(p.id);
-                  setOpen(false);
-                  setFilter("");
-                }}
-              >
-                <span class="title">{p.name}</span>
-                <span class="time">{p.sessionCount}</span>
-              </button>
-            )}
-          </For>
+          <ProjectChoices
+            open={open()}
+            filter={filter()}
+            onOpen={props.onOpen}
+            onDone={() => {
+              setOpen(false);
+              setFilter("");
+            }}
+          />
         </div>
       </Show>
     </div>

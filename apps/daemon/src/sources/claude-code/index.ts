@@ -1,4 +1,4 @@
-import { watch as fsWatch, type FSWatcher } from "node:fs";
+import { mkdirSync, watch as fsWatch, type FSWatcher } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
@@ -130,6 +130,8 @@ export class ClaudeCodeSource implements AgentSource {
     const timers = new Map<string, ReturnType<typeof setTimeout>>();
     let watcher: FSWatcher;
     try {
+      // На свежей машине папки ещё нет — без неё не заметим первую сессию.
+      mkdirSync(this.root, { recursive: true });
       watcher = fsWatch(this.root, { recursive: true }, (_event, filename) => {
         if (!filename) return;
         const parts = filename.toString().split(/[\\/]/);

@@ -4,7 +4,8 @@ import { NewSessionView } from "./components/NewSessionView.tsx";
 import { Pult } from "./components/Pult.tsx";
 import { SessionView } from "./components/SessionView.tsx";
 import { StatusBar } from "./components/StatusBar.tsx";
-import { live } from "./live.ts";
+import { hosts } from "./hosts.ts";
+import { debounce, live, onLiveEvent } from "./live.ts";
 import { setupNotifications } from "./notify.ts";
 import { loadProjectNames, loadSessionTitles } from "./titles.ts";
 
@@ -12,6 +13,8 @@ import { loadProjectNames, loadSessionTitles } from "./titles.ts";
 export interface Selection {
   projectId: string;
   sessionId: string | null;
+  /** Черновик в папке без сессий: проекта у демона ещё нет, запуск — по cwd. */
+  cwd?: string;
 }
 
 /** Открыть сессию: Ctrl/⌘+клик — рядом (до MAX_PANES), иначе в активной панели. */
@@ -84,6 +87,14 @@ export function App() {
 
   setupNotifications();
   loadProjectNames();
+  // Новые проекты и проекты хоста, который только что подключился.
+  const reloadNames = debounce(loadProjectNames, 1_000);
+  onLiveEvent((e) => {
+    if (e.type === "projects-changed" || e.type === "hello") reloadNames();
+  });
+  createEffect(() => {
+    if (hosts().some((h) => h.status === "online")) reloadNames();
+  });
   // Заголовки рабочих сессий нужны статус-бару и пульту (LiveSession их не несёт).
   createEffect(() => {
     for (const w of live.working) void loadSessionTitles(w.projectId);
@@ -112,6 +123,7 @@ export function App() {
                   fallback={
                     <NewSessionView
                       projectId={p.projectId}
+                      cwd={p.cwd}
                       onStarted={(sel) => replace(i(), sel)}
                       onClose={() => close(i())}
                     />

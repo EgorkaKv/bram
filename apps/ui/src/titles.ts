@@ -31,18 +31,22 @@ export function loadSessionTitles(projectId: string): Promise<void> {
   return p;
 }
 
-let projectsLoaded = false;
+/**
+ * Имена проектов всех доступных хостов. Повторный вызов перечитывает список: его зовут
+ * при появлении нового проекта и при подключении удалённого хоста.
+ */
 export function loadProjectNames(): void {
-  if (projectsLoaded) return;
-  projectsLoaded = true;
   api
     .projects()
     .then((list) => {
       for (const p of list) setTitles("projects", p.id, p.name);
     })
-    .catch(() => {
-      projectsLoaded = false;
-    });
+    .catch(() => {});
+}
+
+/** Имя проекта, который ещё не появился в списке (первая сессия в новой папке). */
+export function setProjectName(projectId: string, name: string): void {
+  if (!titles.projects[projectId]) setTitles("projects", projectId, name);
 }
 
 export function sessionTitle(sessionId: string): string | undefined {

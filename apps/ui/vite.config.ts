@@ -13,6 +13,8 @@ export default defineConfig({
     proxy: {
       "/api": daemon,
       "/ws": { target: daemon, ws: true },
+      // Удалённые хосты через демон ПК: /h/<hostId>/api/*, /h/<hostId>/ws.
+      "^/h/": { target: daemon, ws: true },
     },
   },
   build: {

@@ -2,6 +2,7 @@ import type { ChildSession, LiveStatus, SessionItem } from "@bram/protocol";
 import { createEffect, createResource, createSignal, For, Match, on, Show, Switch } from "solid-js";
 import { api } from "../api.ts";
 import type { OpenFn } from "../App.tsx";
+import { hostName, hostOfProject, isOffline } from "../hosts.ts";
 import { debounce, emitLocal, inboxFor, isWorking, live, onLiveEvent, permissionsFor } from "../live.ts";
 import { windowFocused } from "../notify.ts";
 import { reconciled } from "../reconciled.ts";
@@ -114,6 +115,9 @@ export function SessionView(props: {
   /** Из истории: не в рабочем наборе и не суб-сессия (те живут в дирижёре). */
   const fromHistory = () => !isWorking(props.sessionId) && !parentId();
   const [taking, setTaking] = createSignal(false);
+  const offline = () => isOffline(props.projectId);
+  // Хост снова на связи — перечитать ленту (пока его не было, она могла вырасти).
+  createEffect(on(offline, (now, before) => before && !now && void refetch(), { defer: true }));
 
   return (
     <section class="chat" classList={{ focused: props.focused }} onMouseDown={() => props.onFocus?.()}>
@@ -206,6 +210,12 @@ export function SessionView(props: {
         </Show>
       </div>
 
+      <Show when={offline()}>
+        <div class="notice">
+          {hostName(hostOfProject(props.projectId)!)} недоступна: показано последнее известное состояние, управлять
+          сессией нельзя, пока связь не вернётся.
+        </div>
+      </Show>
       <Show when={activeElsewhere()}>
         <div class="notice">
           Сессия сейчас идёт в другом окне. Сообщение отсюда подключит её и здесь: два клиента одновременно могут
@@ -217,7 +227,10 @@ export function SessionView(props: {
         busy={busy()}
         autofocus={props.focused}
         onStop={() => void api.cancel(props.sessionId).catch(alert)}
-        onSend={(text) => api.prompt(props.projectId, props.sessionId, text)}
+        onSend={(text) => {
+          if (offline()) return Promise.reject(new Error(`${hostName(hostOfProject(props.projectId)!)} недоступна`));
+          return api.prompt(props.projectId, props.sessionId, text);
+        }}
       >
         <Show when={session()?.config.length}>
           <ConfigBar

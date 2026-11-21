@@ -6,9 +6,10 @@ import {
   type ServerEvent,
   type WorkingEntry,
 } from "@bram/protocol";
-import { createSignal, onCleanup } from "solid-js";
+import { createEffect, createRoot, createSignal, onCleanup } from "solid-js";
 import { createStore, produce, reconcile } from "solid-js/store";
 import { api, wsUrl } from "./api.ts";
+import { hostOfProject, hosts, setHostConnected, setHosts, tagEvent } from "./hosts.ts";
 
 type Handler = (event: ServerEvent) => void;
 const handlers = new Set<Handler>();
@@ -29,15 +30,16 @@ const [live, setLive] = createStore<{
 export { live };
 
 /**
- * Снимок состояния взят после последнего (пере)подключения. До этого новые id
- * считаются «старыми»: по ним не шлём системных уведомлений.
+ * Снимки состояния всех подключённых демонов взяты. Пока идёт синхронизация хоста
+ * после (пере)подключения, новые id считаются «старыми»: по ним не шлём уведомлений.
  */
-const [synced, setSynced] = createSignal(false);
-export { synced };
+const [localSynced, setLocalSynced] = createSignal(false);
+const [pendingSyncs, setPendingSyncs] = createSignal(0);
+export const synced = () => localSynced() && pendingSyncs() === 0;
 
 if (import.meta.env.DEV) {
   // Отладка из консоли браузера: __bram.live, __bram.live.inbox, __bram.sync()
-  Object.assign(window, { __bram: { live, setLive, sync: () => syncLive() } });
+  Object.assign(window, { __bram: { live, setLive, hosts, sync: () => syncLive(null) } });
 }
 
 /** Сколько всего ждёт человека: разрешения + записи «Входящих». */
@@ -57,23 +59,39 @@ export function permissionsFor(sessionId: string): PermissionRequest[] {
   return Object.values(live.permissions).filter((p) => p.sessionId === sessionId);
 }
 
-async function syncLive(): Promise<void> {
-  const [state, inbox, working] = await Promise.all([api.live(), api.inbox(), api.working()]);
-  setLive("working", reconcile(working, { key: "sessionId" }));
-  syncRecord("sessions", Object.fromEntries(state.sessions.map((s) => [s.sessionId, s])));
-  syncRecord("permissions", Object.fromEntries(state.permissions.map((p) => [p.id, p])));
-  setLive("inbox", reconcile(inbox, { key: "id" }));
+/** Чьё: запись принадлежит хосту host (null — локальный). */
+const ofHost = (host: string | null) => (x: { projectId: string }) => hostOfProject(x.projectId) === host;
+
+/** Заменить в списке записи хоста host на свежие, не трогая записи других хостов. */
+function mergeList<T extends { projectId: string }>(current: T[], host: string | null, next: T[]): T[] {
+  const mine = ofHost(host);
+  return [...current.filter((x) => !mine(x)), ...next];
+}
+
+async function syncLive(host: string | null): Promise<void> {
+  const [state, inbox, working] = await Promise.all([api.live(host), api.inbox(host), api.working(host)]);
+  setLive("working", reconcile(mergeList(live.working, host, working), { key: "sessionId" }));
+  syncRecord("sessions", host, Object.fromEntries(state.sessions.map((s) => [s.sessionId, s])));
+  syncRecord("permissions", host, Object.fromEntries(state.permissions.map((p) => [p.id, p])));
+  setLive(
+    "inbox",
+    reconcile(
+      mergeList(live.inbox, host, inbox).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+      { key: "id" },
+    ),
+  );
 }
 
 /**
- * Приводит словарь в store к снимку: лишние ключи удаляет явно, остальные сливает.
- * (reconcile на корне не удаляет ключи вложенных словарей.)
+ * Приводит записи хоста в словаре store к снимку: лишние ключи удаляет явно, остальные
+ * сливает. (reconcile на корне не удаляет ключи вложенных словарей.)
  */
-function syncRecord<K extends "sessions" | "permissions">(key: K, next: (typeof live)[K]): void {
+function syncRecord<K extends "sessions" | "permissions">(key: K, host: string | null, next: (typeof live)[K]): void {
+  const mine = ofHost(host);
   setLive(
     produce((state) => {
-      const record = state[key] as Record<string, unknown>;
-      for (const id of Object.keys(record)) if (!(id in next)) delete record[id];
+      const record = state[key] as Record<string, { projectId: string }>;
+      for (const [id, v] of Object.entries(record)) if (mine(v) && !(id in next)) delete record[id];
     }),
   );
   for (const [id, value] of Object.entries(next)) {
@@ -81,7 +99,7 @@ function syncRecord<K extends "sessions" | "permissions">(key: K, next: (typeof 
   }
 }
 
-function applyLive(event: ServerEvent): void {
+function applyLive(host: string | null, event: ServerEvent): void {
   switch (event.type) {
     case "live-changed":
       setLive("sessions", event.session.sessionId, reconcile(event.session));
@@ -96,23 +114,54 @@ function applyLive(event: ServerEvent): void {
       setLive("permissions", produce((p) => void delete p[event.id]));
       break;
     case "inbox":
-      setLive("inbox", reconcile(event.items, { key: "id" }));
+      setLive(
+        "inbox",
+        reconcile(
+          mergeList(live.inbox, host, event.items).sort((a, b) => b.createdAt.localeCompare(a.createdAt)),
+          { key: "id" },
+        ),
+      );
       break;
     case "working":
-      setLive("working", reconcile(event.items, { key: "sessionId" }));
+      setLive("working", reconcile(mergeList(live.working, host, event.items), { key: "sessionId" }));
+      break;
+    case "hosts-changed":
+      if (host === null) setHosts(event.hosts);
       break;
   }
 }
 
 /**
- * Одно WebSocket-соединение с демоном, с переподключением.
- * Прокси (Vite, позже SSH-туннели) могут держать соединение открытым, когда демон
- * уже мёртв, поэтому живость определяем по heartbeat, а не по onclose.
+ * Соединения с демонами: локальным и каждым удалённым хостом (через прокси демона ПК),
+ * с переподключением. Прокси (Vite, SSH-туннели) могут держать соединение открытым,
+ * когда демон уже мёртв, поэтому живость определяем по heartbeat, а не по onclose.
  */
 export function connectLive(): void {
+  connectHost(null);
+  void api
+    .hosts()
+    .then(setHosts)
+    .catch(() => {});
+  // Хосты появляются из hosts.json демона ПК; их список при работе не меняется,
+  // но hostId нового хоста становится известен только после первого подключения.
+  const opened = new Set<string>();
+  createRoot(() =>
+    createEffect(() => {
+      for (const h of hosts()) {
+        if (h.hostId && !opened.has(h.hostId)) {
+          opened.add(h.hostId);
+          connectHost(h.hostId);
+        }
+      }
+    }),
+  );
+}
+
+function connectHost(host: string | null): void {
   let delay = 500;
+  const setOn = (on: boolean) => (host ? setHostConnected(host, on) : setConnected(on));
   const open = () => {
-    const ws = new WebSocket(wsUrl());
+    const ws = new WebSocket(wsUrl(host));
     let lastMessage = Date.now();
     let gotHello = false;
     const watchdog = setInterval(() => {
@@ -123,26 +172,32 @@ export function connectLive(): void {
       lastMessage = Date.now();
       let event: ServerEvent;
       try {
-        event = JSON.parse(msg.data as string);
+        event = tagEvent(host, JSON.parse(msg.data as string) as ServerEvent);
       } catch {
         return;
       }
       if (event.type === "hello") {
         gotHello = true;
         delay = 500;
-        setConnected(true);
-        setSynced(false);
+        setOn(true);
         // После (пере)подключения могли пропустить события: берём снимок целиком.
-        void syncLive()
-          .then(() => setSynced(true))
-          .catch(() => {});
+        if (host === null) setLocalSynced(false);
+        setPendingSyncs((n) => n + 1);
+        void syncLive(host)
+          .catch(() => {})
+          .finally(() => {
+            setPendingSyncs((n) => n - 1);
+            if (host === null) setLocalSynced(true);
+          });
+        // Список хостов мог поменяться, пока не было связи с локальным демоном.
+        if (host === null) void api.hosts().then(setHosts).catch(() => {});
       }
-      applyLive(event);
+      applyLive(host, event);
       handlers.forEach((h) => h(event));
     };
     ws.onclose = () => {
       clearInterval(watchdog);
-      setConnected(false);
+      setOn(false);
       if (!gotHello) delay = Math.min(delay * 2, 10_000);
       setTimeout(open, delay);
     };

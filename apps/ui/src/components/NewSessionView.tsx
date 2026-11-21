@@ -1,5 +1,6 @@
-import { createSignal, For } from "solid-js";
+import { createSignal, For, Show } from "solid-js";
 import { api } from "../api.ts";
+import { hostOfProject, hostName, isOffline } from "../hosts.ts";
 import type { Selection } from "../App.tsx";
 import { projectName } from "../titles.ts";
 import { Composer } from "./Composer.tsx";
@@ -21,17 +22,27 @@ const MODES = [
 ];
 
 /** Черновик новой сессии в панели. Сессия попадает в рабочий набор сама (это делает демон). */
-export function NewSessionView(props: { projectId: string; onStarted: (sel: Selection) => void; onClose?: () => void }) {
+export function NewSessionView(props: {
+  projectId: string;
+  /** Папка без сессий: проекта у демона ещё нет, запускаем по cwd. */
+  cwd?: string;
+  onStarted: (sel: Selection) => void;
+  onClose?: () => void;
+}) {
   const [mode, setMode] = createSignal(localStorage.getItem(MODE_KEY) ?? "");
   const [conductor, setConductor] = createSignal(localStorage.getItem(CONDUCTOR_KEY) === "1");
 
   const start = async (prompt: string) => {
-    const res = await api.startSession({
-      projectId: props.projectId,
-      prompt,
-      config: mode() ? { mode: mode() } : undefined,
-      conductor: conductor() || undefined,
-    });
+    if (isOffline(props.projectId)) throw new Error(`${hostName(hostOfProject(props.projectId)!)} недоступна`);
+    const res = await api.startSession(
+      {
+        ...(props.cwd ? { cwd: props.cwd } : { projectId: props.projectId }),
+        prompt,
+        config: mode() ? { mode: mode() } : undefined,
+        conductor: conductor() || undefined,
+      },
+      hostOfProject(props.projectId),
+    );
     props.onStarted({ projectId: res.projectId, sessionId: res.sessionId });
   };
 
@@ -40,7 +51,10 @@ export function NewSessionView(props: { projectId: string; onStarted: (sel: Sele
       <header class="chat-head">
         <div class="chat-titles">
           <div class="chat-title">Новая сессия</div>
-          <div class="chat-sub">{projectName(props.projectId)}</div>
+          <div class="chat-sub" title={props.cwd}>
+            {projectName(props.projectId)}
+            <Show when={props.cwd}> — {props.cwd}</Show>
+          </div>
         </div>
         <div class="chat-actions">
           <button class="icon" onClick={() => props.onClose?.()} title="Закрыть">

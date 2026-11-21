@@ -1,8 +1,9 @@
-import type { SessionSummary } from "@bram/protocol";
+import type { FolderInfo, ProjectSummary, SessionSummary } from "@bram/protocol";
 import { createMemo, createResource, createSignal } from "solid-js";
 import { api } from "./api.ts";
 import { debounce, live, onLiveEvent } from "./live.ts";
 import { reconciled } from "./reconciled.ts";
+import { setProjectName } from "./titles.ts";
 
 /**
  * Рабочее пространство UI: рабочий набор сессий (хранит демон, `live.working`)
@@ -71,6 +72,34 @@ export function useProjectSessions(projectId: () => string) {
     (sessions.latest ?? []).filter((s) => !s.parentId && !live.working.some((w) => w.sessionId === s.id)),
   );
   return { sessions, byId, working, history, error: () => sessions.error as unknown };
+}
+
+/**
+ * Варианты для «+ Проект»: проекты всех хостов (кроме уже показанных) и git-папки без
+ * сессий (первая сессия в новой папке — например, на свежей VM). Вызывать внутри компонента.
+ */
+export function useProjectChoices(open: () => boolean, filter: () => string) {
+  const [projects] = createResource(() => open() || undefined, () => api.projects());
+  const [folders] = createResource(
+    () => open() || undefined,
+    () => api.folders().catch(() => [] as FolderInfo[]),
+  );
+  const match = (text: string) => {
+    const q = filter().trim().toLowerCase();
+    return !q || text.toLowerCase().includes(q);
+  };
+  return {
+    loading: () => projects.loading,
+    projects: (): ProjectSummary[] =>
+      (projects.latest ?? []).filter((p) => !workingProjects().includes(p.id) && match(`${p.name} ${p.cwd}`)),
+    folders: (): FolderInfo[] => (folders.latest ?? []).filter((f) => match(`${f.name} ${f.cwd}`)),
+  };
+}
+
+/** Черновик первой сессии в папке без сессий. */
+export function folderDraft(f: FolderInfo) {
+  setProjectName(f.projectId, f.name);
+  return { projectId: f.projectId, sessionId: null, cwd: f.cwd };
 }
 
 /** Суб-сессии дирижёра (могут быть в других проектах). Вызывать внутри компонента. */

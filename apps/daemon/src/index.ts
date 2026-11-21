@@ -2,6 +2,7 @@ import { resolve, sep } from "node:path";
 import {
   DEFAULT_DAEMON_PORT,
   HEARTBEAT_MS,
+  type FolderInfo,
   type ServerEvent,
   type PermissionAnswer,
   type PromptRequest,
@@ -11,6 +12,9 @@ import {
 } from "@bram/protocol";
 import { launchers } from "./acp/launchers.ts";
 import { SessionManager } from "./acp/session-manager.ts";
+import { folderName, gitFolders } from "./hosts/folders.ts";
+import { RemoteHosts } from "./hosts/hosts.ts";
+import { loadIdentity } from "./hosts/identity.ts";
 import { HttpError, isTrustedRequest, readJson } from "./http.ts";
 import { Inbox } from "./inbox/inbox.ts";
 import { Conductors } from "./orchestration/conductor.ts";
@@ -22,6 +26,7 @@ import { WorkingSet } from "./working/working.ts";
 
 const port = Number(process.env.BRAM_PORT ?? DEFAULT_DAEMON_PORT);
 const daemonId = crypto.randomUUID();
+const identity = loadIdentity();
 const DEFAULT_LIMIT = 500;
 const MAX_LIMIT = 5_000;
 
@@ -36,6 +41,13 @@ const sessions = new SessionManager(registry, launchers, (event) => {
 });
 const conductors = new Conductors(new LinkStore(), sessions, registry, `http://127.0.0.1:${port}/mcp`);
 sessions.setHooks(conductors);
+const hosts = new RemoteHosts(publish);
+
+/** WebSocket: свой поток событий или труба к демону удалённого хоста. */
+interface WsData {
+  upstream?: string;
+  remote?: WebSocket;
+}
 
 /** Собранный интерфейс (apps/ui/dist), если он есть: демон отдаёт его сам. */
 const uiDist = resolve(import.meta.dir, "../../ui/dist");
@@ -46,6 +58,20 @@ const server = Bun.serve({
   port,
   routes: {
     "/api/health": guarded(async () => Response.json({ ok: true })),
+
+    "/api/host": guarded(async () => Response.json(identity)),
+
+    "/api/hosts": guarded(async () => Response.json(hosts.list())),
+
+    // Git-папки, где ещё не было сессий: чтобы начать первую (на свежей VM — все).
+    "/api/folders": guarded(async () => {
+      const known = new Set((await registry.listProjects()).map((p) => p.cwd.toLowerCase()));
+      const source = registry.source("claude-code");
+      const list: FolderInfo[] = (await gitFolders())
+        .filter((cwd) => !known.has(cwd.toLowerCase()))
+        .map((cwd) => ({ cwd, name: folderName(cwd), projectId: source?.projectIdForCwd(cwd) ?? cwd }));
+      return Response.json(list.sort((a, b) => a.cwd.localeCompare(b.cwd)));
+    }),
 
     "/api/projects": guarded(async () => Response.json(await registry.listProjects())),
 
@@ -174,32 +200,63 @@ const server = Bun.serve({
     if (!isTrustedRequest(req, port)) return new Response("forbidden", { status: 403 });
     const url = new URL(req.url);
     if (url.pathname === "/ws") {
-      return server.upgrade(req) ? undefined : new Response("expected websocket", { status: 400 });
+      return server.upgrade(req, { data: {} }) ? undefined : new Response("expected websocket", { status: 400 });
+    }
+    // Удалённый хост через туннель: /h/<hostId>/api/*, /h/<hostId>/ws.
+    const remote = /^\/h\/([a-z0-9]{4,32})(\/.*)$/.exec(url.pathname);
+    if (remote) {
+      const [, hostId, rest] = remote as unknown as [string, string, string];
+      if (rest === "/ws") {
+        const upstream = hosts.wsTarget(hostId);
+        if (!upstream) return new Response("host offline", { status: 503 });
+        return server.upgrade(req, { data: { upstream } })
+          ? undefined
+          : new Response("expected websocket", { status: 400 });
+      }
+      return guarded((r: Request) => hosts.proxyHttp(r, hostId, rest))(req);
     }
     if (url.pathname.startsWith("/api/")) return Response.json({ error: "not found" }, { status: 404 });
     return serveUi(url.pathname);
   },
 
   websocket: {
+    data: {} as WsData,
     open(ws) {
+      if (ws.data.upstream) return pipeToRemote(ws);
       ws.subscribe("events");
-      ws.send(JSON.stringify({ type: "hello", daemonId } satisfies ServerEvent));
+      ws.send(
+        JSON.stringify({ type: "hello", daemonId, hostId: identity.hostId, protocol: identity.protocol } satisfies ServerEvent),
+      );
     },
     message() {
       // Команды идут через HTTP, по WebSocket только события.
+    },
+    close(ws) {
+      ws.data.remote?.close();
     },
   },
 });
 
 registry.watch(publish);
+hosts.start();
 setInterval(() => publish({ type: "heartbeat" }), HEARTBEAT_MS);
 
 process.on("SIGINT", () => {
   sessions.dispose();
+  hosts.dispose();
   process.exit(0);
 });
 
-console.log(`bram daemon: http://${server.hostname}:${server.port}`);
+console.log(`bram daemon: http://${server.hostname}:${server.port} (${identity.name}, ${identity.hostId})`);
+
+/** События удалённого демона — клиенту как есть; от клиента в обратную сторону ничего. */
+function pipeToRemote(ws: Bun.ServerWebSocket<WsData>): void {
+  const remote = new WebSocket(ws.data.upstream!);
+  ws.data.remote = remote;
+  remote.onmessage = (msg) => ws.send(typeof msg.data === "string" ? msg.data : String(msg.data));
+  remote.onclose = () => ws.close();
+  remote.onerror = () => ws.close();
+}
 
 function guarded<R extends Request>(handler: (req: R) => Promise<Response>) {
   return async (req: R) => {

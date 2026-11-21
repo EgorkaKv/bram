@@ -176,6 +176,46 @@ export interface WorkingAddRequest {
   projectId: string;
 }
 
+// ── Хосты: ПК, VM (docs/design/hosts.md) ───────────────────────────
+
+/** Версия контракта демон ↔ UI. UI сверяет её с удалённым демоном. */
+export const PROTOCOL_VERSION = 1;
+
+/** GET /api/host: кто этот демон. */
+export interface HostIdentity {
+  /** Стабильный id из ~/.bram/host.json. */
+  hostId: string;
+  name: string;
+  platform: string;
+  version: string;
+  protocol: number;
+}
+
+export type HostStatus = "connecting" | "online" | "offline" | "error";
+
+/** Удалённый хост в списке демона ПК (GET /api/hosts). */
+export interface HostInfo {
+  /** Имя из ~/.bram/hosts.json — постоянный ключ записи. */
+  name: string;
+  /** id удалённого демона; пусто, пока ни разу не подключались. */
+  hostId: string;
+  status: HostStatus;
+  error?: string;
+  /** Полномочия дирижёра на хосте: ask — эскалация человеку, full — всё можно. */
+  policy: "ask" | "full";
+  /** Версия протокола удалённого демона (когда online). */
+  protocol?: number;
+  platform?: string;
+}
+
+/** Папка с git-репозиторием, где ещё не было сессий (GET /api/folders). */
+export interface FolderInfo {
+  cwd: string;
+  name: string;
+  /** Такой id получит проект после первой сессии. */
+  projectId: string;
+}
+
 // ── Запросы UI → демон ─────────────────────────────────────────────
 
 /** Новая сессия: в существующем проекте (projectId) или в любой папке (cwd). */
@@ -212,7 +252,7 @@ export interface PermissionAnswer {
 /** События, которые демон пушит по WebSocket. */
 export type ServerEvent =
   /** Первое сообщение после подключения. Новый daemonId = демон перезапущен. */
-  | { type: "hello"; daemonId: string }
+  | { type: "hello"; daemonId: string; hostId: string; protocol: number }
   /** Раз в HEARTBEAT_MS: по пропаже клиент понимает, что соединение мертво (прокси, туннели). */
   | { type: "heartbeat" }
   | { type: "session-changed"; projectId: string; sessionId: string }
@@ -225,7 +265,9 @@ export type ServerEvent =
   /** Рабочий набор целиком (он маленький). */
   | { type: "working"; items: WorkingEntry[] }
   | { type: "permission-requested"; request: PermissionRequest }
-  | { type: "permission-resolved"; id: string; sessionId: string };
+  | { type: "permission-resolved"; id: string; sessionId: string }
+  /** Только у демона ПК: статусы удалённых хостов (полный список). */
+  | { type: "hosts-changed"; hosts: HostInfo[] };
 
 export const DEFAULT_DAEMON_PORT = 4317;
 export const HEARTBEAT_MS = 10_000;

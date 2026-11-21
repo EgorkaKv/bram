@@ -1,5 +1,5 @@
 import type { InboxItem, PermissionRequest, SessionSummary, WorkingEntry } from "@bram/protocol";
-import { createEffect, createMemo, createResource, createSignal, For, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, For, Show } from "solid-js";
 import { api } from "../api.ts";
 import type { OpenFn } from "../App.tsx";
 import { connected, live } from "../live.ts";
@@ -7,7 +7,9 @@ import { requestWebPermission, webPermission } from "../notify.ts";
 import { ATTENTION, stateLine, stateOf } from "../state.ts";
 import { ago } from "../time.ts";
 import { loadSessionTitles, projectName, sessionTitle } from "../titles.ts";
-import { drop, hideProject, isConductor, showProject, take, useChildren, useProjectSessions, workingProjects } from "../workspace.ts";
+import { drop, hideProject, isConductor, take, useChildren, useProjectSessions, workingProjects } from "../workspace.ts";
+import { HostBadges } from "./HostBadges.tsx";
+import { ProjectChoices } from "./ProjectChoices.tsx";
 import { PermissionCard } from "./PermissionCard.tsx";
 import { Counters } from "./StatusBar.tsx";
 import { StatusDot } from "./StatusDot.tsx";
@@ -40,6 +42,7 @@ export function Pult(props: { onOpen: OpenFn }) {
           class={`conn ${connected() ? "on" : "off"}`}
           title={connected() ? "Демон подключён" : "Нет связи с демоном"}
         />
+        <HostBadges />
         <Counters />
         <span class="grow" />
         <Show when={webPermission() === "default"}>
@@ -75,7 +78,7 @@ export function Pult(props: { onOpen: OpenFn }) {
 
       <div class="cols">
         <For each={workingProjects()}>{(pid) => <Column projectId={pid} onOpen={props.onOpen} />}</For>
-        <AddColumn />
+        <AddColumn onOpen={props.onOpen} />
       </div>
     </div>
   );
@@ -317,16 +320,9 @@ function Card(props: { entry: WorkingEntry; summary?: SessionSummary; onOpen: Op
 }
 
 /** «+ Проект»: любой проект → его колонка с историей, откуда сессию берут в работу. */
-function AddColumn() {
+function AddColumn(props: { onOpen: OpenFn }) {
   const [open, setOpen] = createSignal(false);
   const [filter, setFilter] = createSignal("");
-  const [projects] = createResource(() => open() || undefined, () => api.projects());
-  const list = () => {
-    const q = filter().trim().toLowerCase();
-    return (projects.latest ?? [])
-      .filter((p) => !workingProjects().includes(p.id))
-      .filter((p) => !q || `${p.name} ${p.cwd}`.toLowerCase().includes(q));
-  };
   return (
     <div class="add-col">
       <button class="add-title" onClick={() => setOpen(!open())}>
@@ -341,22 +337,16 @@ function AddColumn() {
           onInput={(e) => setFilter(e.currentTarget.value)}
         />
         <div class="add-list">
-          <For each={list()} fallback={<div class="calm">{projects.loading ? "Загрузка…" : "Нет проектов"}</div>}>
-            {(p) => (
-              <button
-                class="add-row"
-                title={p.cwd}
-                onClick={() => {
-                  showProject(p.id);
-                  setOpen(false);
-                  setFilter("");
-                }}
-              >
-                <span class="title">{p.name}</span>
-                <span class="time">{p.sessionCount}</span>
-              </button>
-            )}
-          </For>
+          <ProjectChoices
+            open={open()}
+            filter={filter()}
+            rowClass="add-row"
+            onOpen={props.onOpen}
+            onDone={() => {
+              setOpen(false);
+              setFilter("");
+            }}
+          />
         </div>
       </Show>
     </div>

@@ -72,6 +72,7 @@ bun run dev          # демон + UI, открыть http://localhost:5173
 bun run desktop      # то же в окне Tauri (нужен Rust)
 bun run typecheck
 bun run lint
+bun run deploy:vm    # обновить демон на VM (ssh hetzner), docs/design/hosts.md
 ```
 
 Перед завершением работы: `bun run typecheck` и `bun run lint` без ошибок.

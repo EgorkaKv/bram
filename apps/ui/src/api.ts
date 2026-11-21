@@ -1,5 +1,7 @@
 import type {
   ChildSession,
+  FolderInfo,
+  HostInfo,
   InboxItem,
   LiveState,
   ProjectSummary,
@@ -9,12 +11,16 @@ import type {
   StartSessionResponse,
   WorkingEntry,
 } from "@bram/protocol";
+import { hostName, hostOfId, hostPrefix, hosts, splitProject, tagged, tagProject } from "./hosts.ts";
 
 /** Пусто = тот же origin (dev-прокси Vite или UI, отданный самим демоном). */
 const BASE = import.meta.env.VITE_DAEMON_URL ?? "";
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, init);
+/** hostId null — локальный демон, иначе удалённый через прокси демона ПК. */
+type Host = string | null;
+
+async function request<T>(host: Host, path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(`${BASE}${hostPrefix(host)}${path}`, init);
   if (!res.ok) {
     const body = await res.text();
     let message = body;
@@ -28,8 +34,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
-function post<T>(path: string, body: unknown = {}): Promise<T> {
-  return request<T>(path, {
+function post<T>(host: Host, path: string, body: unknown = {}): Promise<T> {
+  return request<T>(host, path, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
@@ -38,45 +44,118 @@ function post<T>(path: string, body: unknown = {}): Promise<T> {
 
 const enc = encodeURIComponent;
 
+/** Хосты, с которыми сейчас можно работать: локальный + удалённые online. */
+function reachable(): Host[] {
+  return [null, ...hosts().flatMap((h) => (h.status === "online" && h.hostId ? [h.hostId] : []))];
+}
+
+/** Запрос ко всем доступным хостам; недоступные молча пропускаются (кроме локального). */
+async function fromAll<T>(load: (host: Host) => Promise<T[]>): Promise<T[]> {
+  const results = await Promise.allSettled(reachable().map(load));
+  if (results[0]?.status === "rejected") throw results[0].reason;
+  return results.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+}
+
+const label = (host: Host, name: string) => (host ? `${name} · ${hostName(host)}` : name);
+
+const tagSession = (host: Host, s: SessionSummary) => tagged(host, s, s.id);
+
 export const api = {
-  projects: () => request<ProjectSummary[]>("/api/projects"),
-  sessions: (projectId: string) => request<SessionSummary[]>(`/api/projects/${enc(projectId)}/sessions`),
+  /** Проекты всех доступных хостов; у удалённых в имени — хост («flowr_app · VM»). */
+  projects: () =>
+    fromAll(async (host) =>
+      (await request<ProjectSummary[]>(host, "/api/projects")).map((p) => ({
+        ...p,
+        id: tagProject(host, p.id),
+        name: label(host, p.name),
+      })),
+    ),
+  /** Git-папки без сессий на всех доступных хостах: чтобы начать первую. */
+  folders: () =>
+    fromAll(async (host) =>
+      (await request<FolderInfo[]>(host, "/api/folders")).map((f) => ({
+        ...f,
+        projectId: tagProject(host, f.projectId),
+        name: label(host, f.name),
+      })),
+    ),
+  sessions: async (projectId: string) => {
+    const { hostId, id } = splitProject(projectId);
+    const list = await request<SessionSummary[]>(hostId, `/api/projects/${enc(id)}/sessions`);
+    return list.map((s) => tagSession(hostId, s));
+  },
   /** null, если лога ещё нет (сессия только что создана). */
   session: async (projectId: string, sessionId: string, limit = 500) => {
+    const { hostId, id } = splitProject(projectId);
     try {
-      return await request<SessionDetail>(
-        `/api/projects/${enc(projectId)}/sessions/${enc(sessionId)}?limit=${limit}`,
+      const detail = await request<SessionDetail>(
+        hostId,
+        `/api/projects/${enc(id)}/sessions/${enc(sessionId)}?limit=${limit}`,
       );
+      return { ...detail, summary: tagSession(hostId, detail.summary) };
     } catch (err) {
       if (err instanceof Error && /не найдена/.test(err.message)) return null;
       throw err;
     }
   },
 
-  children: (sessionId: string) => request<ChildSession[]>(`/api/sessions/${enc(sessionId)}/children`),
+  children: async (sessionId: string) => {
+    const host = hostOfId(sessionId);
+    const list = await request<ChildSession[]>(host, `/api/sessions/${enc(sessionId)}/children`);
+    return list.map((c) => tagged(host, c, c.sessionId));
+  },
   /** 409, если сессия сейчас подключена. */
-  makeConductor: (sessionId: string) => post(`/api/sessions/${enc(sessionId)}/conductor`),
+  makeConductor: (sessionId: string) => post(hostOfId(sessionId), `/api/sessions/${enc(sessionId)}/conductor`),
 
-  live: () => request<LiveState>("/api/live"),
-  startSession: (req: StartSessionRequest) => post<StartSessionResponse>("/api/sessions", req),
-  prompt: (projectId: string, sessionId: string, text: string) =>
-    post(`/api/projects/${enc(projectId)}/sessions/${enc(sessionId)}/prompt`, { text }),
-  cancel: (sessionId: string) => post(`/api/sessions/${enc(sessionId)}/cancel`),
+  live: async (host: Host): Promise<LiveState> => {
+    const state = await request<LiveState>(host, "/api/live");
+    return {
+      sessions: state.sessions.map((s) => tagged(host, s, s.sessionId)),
+      permissions: state.permissions.map((p) => tagged(host, p, p.id, p.sessionId)),
+    };
+  },
+  /** Хост — по projectId; для новой папки (cwd) — явно. */
+  startSession: async (req: StartSessionRequest, host: Host = null) => {
+    let body = req;
+    if (req.projectId) {
+      const p = splitProject(req.projectId);
+      host = p.hostId;
+      body = { ...req, projectId: p.id };
+    }
+    const res = await post<StartSessionResponse>(host, "/api/sessions", body);
+    return tagged(host, res, res.sessionId);
+  },
+  prompt: (projectId: string, sessionId: string, text: string) => {
+    const { hostId, id } = splitProject(projectId);
+    return post(hostId, `/api/projects/${enc(id)}/sessions/${enc(sessionId)}/prompt`, { text });
+  },
+  cancel: (sessionId: string) => post(hostOfId(sessionId), `/api/sessions/${enc(sessionId)}/cancel`),
   setConfig: (sessionId: string, configId: string, value: string) =>
-    post(`/api/sessions/${enc(sessionId)}/config`, { configId, value }),
-  inbox: () => request<InboxItem[]>("/api/inbox"),
-  /** {id} — одна запись, {sessionId} — все по сессии, {} — всё. */
-  dismissInbox: (target: { id?: string; sessionId?: string } = {}) => post("/api/inbox/dismiss", target),
-  answerPermission: (id: string, optionId?: string) => post(`/api/permissions/${enc(id)}`, { optionId }),
-  working: () => request<WorkingEntry[]>("/api/working"),
-  addWorking: (sessionId: string, projectId: string) => post("/api/working/add", { sessionId, projectId }),
-  removeWorking: (sessionId: string) => post("/api/working/remove", { sessionId }),
+    post(hostOfId(sessionId), `/api/sessions/${enc(sessionId)}/config`, { configId, value }),
+  inbox: async (host: Host) =>
+    (await request<InboxItem[]>(host, "/api/inbox")).map((i) => tagged(host, i, i.id, i.sessionId)),
+  /** {id} — одна запись, {sessionId} — все по сессии, {} — всё (на всех хостах). */
+  dismissInbox: async (target: { id?: string; sessionId?: string } = {}) => {
+    const key = target.id ?? target.sessionId;
+    if (key) return post(hostOfId(key), "/api/inbox/dismiss", target);
+    return Promise.all(reachable().map((host) => post(host, "/api/inbox/dismiss", {})));
+  },
+  answerPermission: (id: string, optionId?: string) => post(hostOfId(id), `/api/permissions/${enc(id)}`, { optionId }),
+  working: async (host: Host) =>
+    (await request<WorkingEntry[]>(host, "/api/working")).map((w) => tagged(host, w, w.sessionId)),
+  addWorking: (sessionId: string, projectId: string) => {
+    const { hostId, id } = splitProject(projectId);
+    return post(hostId, "/api/working/add", { sessionId, projectId: id });
+  },
+  removeWorking: (sessionId: string) => post(hostOfId(sessionId), "/api/working/remove", { sessionId }),
+  /** Удалённые хосты (знает только локальный демон). */
+  hosts: () => request<HostInfo[]>(null, "/api/hosts"),
 };
 
-export function wsUrl(): string {
+export function wsUrl(host: Host = null): string {
   const base = BASE ? new URL(BASE) : new URL(location.href);
   base.protocol = base.protocol === "https:" ? "wss:" : "ws:";
-  base.pathname = "/ws";
+  base.pathname = `${hostPrefix(host)}/ws`;
   base.search = "";
   return base.toString();
 }
