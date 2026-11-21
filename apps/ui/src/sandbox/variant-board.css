@@ -1,0 +1,306 @@
+/* Вариант C «Пульт». Спокойно: без цветных полос и рамок-акцентов,
+   цвет только у метки состояния. Строка: [метка 16px] [заголовок] [время]. */
+
+.sb-c {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+/* ── Общая строка ──────────────────────────── */
+
+.sb-c-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  line-height: 20px;
+}
+.sb-c-mark {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+}
+.sb-c-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sb-c-time {
+  flex: none;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+/* Вторая строка — под заголовком, после колонки метки. */
+.sb-c-sub {
+  margin-left: 24px;
+  font-size: 12px;
+  color: var(--text-dim);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sb-c-heading,
+.sb-c-group,
+.sb-c-col-name {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-dim);
+}
+
+/* ── Пульт ─────────────────────────────────── */
+
+.sb-c-board {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.sb-c-top {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 40px;
+  padding: 0 20px;
+  font-size: 12px;
+}
+.sb-c-logo {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sb-c-strip {
+  padding: 8px 20px 16px;
+}
+.sb-c-heading {
+  margin-bottom: 8px;
+}
+.sb-c-strip-cards {
+  display: flex;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.sb-c-calm {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.sb-c-need {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: none;
+  width: 300px;
+  padding: 8px 12px 10px 6px;
+  background: var(--bg-2);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.sb-c-need:hover {
+  background: var(--bg-3);
+}
+.sb-c-need-perm {
+  margin: 4px 0 0 24px;
+  cursor: default;
+}
+.sb-c-need-perm .sb-perm {
+  max-width: none !important;
+  margin: 0;
+  padding: 6px 8px !important;
+}
+.sb-c-need-perm .sb-btn {
+  padding: 1px 10px;
+  font-size: 12px;
+}
+
+/* ── Колонки ───────────────────────────────── */
+
+.sb-c-cols {
+  display: flex;
+  gap: 24px;
+  flex: 1;
+  min-height: 0;
+  padding: 8px 20px 16px;
+  overflow-x: auto;
+  border-top: 1px solid var(--border);
+}
+.sb-c-col {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 240px;
+  max-width: 400px;
+  min-height: 0;
+}
+.sb-c-col-head {
+  display: flex;
+  align-items: center;
+  height: 32px;
+  padding-left: 6px;
+}
+.sb-c-hover {
+  visibility: hidden;
+  width: 22px;
+  height: 22px;
+}
+.sb-c-col-head:hover .sb-c-hover {
+  visibility: visible;
+}
+.sb-c-col-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.sb-c-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 10px 8px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.sb-c-card:hover {
+  background: var(--bg-2);
+}
+.sb-c-card.unread .sb-c-title {
+  font-weight: 600;
+}
+.sb-c-kid {
+  margin-left: 24px;
+  padding: 1px 4px 1px 0;
+  border-radius: 4px;
+  font-size: 12px;
+}
+.sb-c-kid:hover {
+  background: var(--bg-3);
+}
+.sb-c-new {
+  padding: 0 0 8px;
+}
+.sb-c-new textarea {
+  width: 100%;
+  padding: 8px 10px;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  outline: none;
+  resize: none;
+  color: var(--text);
+  font: inherit;
+}
+.sb-c-new textarea:focus {
+  border-color: var(--text-dim);
+}
+.sb-c-history {
+  margin-top: 8px;
+}
+.sb-c-history > summary {
+  padding: 2px 6px 2px 30px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.sb-c-history > summary:hover {
+  color: var(--text);
+}
+.sb-c-hist-row {
+  padding: 2px 10px 2px 6px;
+  border-radius: 4px;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.sb-c-hist-row:hover {
+  background: var(--bg-2);
+  color: var(--text);
+}
+
+.sb-c-add {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 160px;
+  padding-top: 6px;
+}
+.sb-c-add-title {
+  padding: 4px 6px;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+.sb-c-add-title:hover {
+  color: var(--text);
+}
+.sb-c-add-row {
+  padding: 3px 6px 3px 18px;
+  border-radius: 4px;
+  font-size: 12.5px;
+}
+.sb-c-add-row:hover {
+  background: var(--bg-2);
+}
+
+/* ── Режим сессии ──────────────────────────── */
+
+.sb-c-session {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.sb-c-list {
+  display: flex;
+  flex-direction: column;
+  width: 240px;
+  flex: none;
+  background: var(--bg-2);
+  border-right: 1px solid var(--border);
+}
+.sb-c-back {
+  display: flex;
+  align-items: center;
+  height: 40px;
+  padding: 0 12px 0 14px;
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+.sb-c-back:hover {
+  color: var(--text);
+}
+.sb-c-key {
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  font-size: 10.5px;
+}
+.sb-c-list-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding-bottom: 12px;
+}
+.sb-c-group {
+  padding: 10px 14px 4px 32px;
+}
+.sb-c-row {
+  width: 100%;
+  padding: 3px 12px 3px 8px;
+}
+.sb-c-row:hover {
+  background: var(--bg-3);
+}
+.sb-c-row.selected {
+  background: var(--bg-3);
+  box-shadow: inset 2px 0 0 var(--text-dim);
+}
+.sb-c-row.unread .sb-c-title {
+  font-weight: 600;
+}
+.sb-c-row.child {
+  padding-left: 32px;
+}

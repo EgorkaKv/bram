@@ -1,4 +1,10 @@
-import { HEARTBEAT_MS, type LiveSession, type PermissionRequest, type ServerEvent } from "@bram/protocol";
+import {
+  HEARTBEAT_MS,
+  type InboxItem,
+  type LiveSession,
+  type PermissionRequest,
+  type ServerEvent,
+} from "@bram/protocol";
 import { createSignal, onCleanup } from "solid-js";
 import { createStore, produce, reconcile } from "solid-js/store";
 import { api, wsUrl } from "./api.ts";
@@ -9,17 +15,35 @@ const [connected, setConnected] = createSignal(false);
 
 export { connected };
 
-/** Живые сессии и запросы разрешений: зеркало состояния демона. */
+/** Живые сессии, запросы разрешений и «Входящие»: зеркало состояния демона. */
 const [live, setLive] = createStore<{
   sessions: Record<string, LiveSession>;
   permissions: Record<string, PermissionRequest>;
-}>({ sessions: {}, permissions: {} });
+  /** Свежие первыми, как отдаёт демон. */
+  inbox: InboxItem[];
+}>({ sessions: {}, permissions: {}, inbox: [] });
 
 export { live };
 
+/**
+ * Снимок состояния взят после последнего (пере)подключения. До этого новые id
+ * считаются «старыми»: по ним не шлём системных уведомлений.
+ */
+const [synced, setSynced] = createSignal(false);
+export { synced };
+
 if (import.meta.env.DEV) {
-  // Отладка из консоли браузера: __bram.live, __bram.sync()
+  // Отладка из консоли браузера: __bram.live, __bram.live.inbox, __bram.sync()
   Object.assign(window, { __bram: { live, setLive, sync: () => syncLive() } });
+}
+
+/** Сколько всего ждёт человека: разрешения + записи «Входящих». */
+export function inboxCount(): number {
+  return Object.keys(live.permissions).length + live.inbox.length;
+}
+
+export function inboxFor(sessionId: string): InboxItem[] {
+  return live.inbox.filter((i) => i.sessionId === sessionId);
 }
 
 export function permissionsFor(sessionId: string): PermissionRequest[] {
@@ -27,9 +51,10 @@ export function permissionsFor(sessionId: string): PermissionRequest[] {
 }
 
 async function syncLive(): Promise<void> {
-  const state = await api.live();
+  const [state, inbox] = await Promise.all([api.live(), api.inbox()]);
   syncRecord("sessions", Object.fromEntries(state.sessions.map((s) => [s.sessionId, s])));
   syncRecord("permissions", Object.fromEntries(state.permissions.map((p) => [p.id, p])));
+  setLive("inbox", reconcile(inbox, { key: "id" }));
 }
 
 /**
@@ -62,6 +87,9 @@ function applyLive(event: ServerEvent): void {
     case "permission-resolved":
       setLive("permissions", produce((p) => void delete p[event.id]));
       break;
+    case "inbox":
+      setLive("inbox", reconcile(event.items, { key: "id" }));
+      break;
   }
 }
 
@@ -92,8 +120,11 @@ export function connectLive(): void {
         gotHello = true;
         delay = 500;
         setConnected(true);
+        setSynced(false);
         // После (пере)подключения могли пропустить события: берём снимок целиком.
-        void syncLive().catch(() => {});
+        void syncLive()
+          .then(() => setSynced(true))
+          .catch(() => {});
       }
       applyLive(event);
       handlers.forEach((h) => h(event));
@@ -112,6 +143,14 @@ export function connectLive(): void {
 export function onLiveEvent(handler: Handler): void {
   handlers.add(handler);
   onCleanup(() => handlers.delete(handler));
+}
+
+/**
+ * Разослать подписчикам событие от самого UI: когда мы что-то поменяли через API,
+ * а демон об этом события не шлёт (например, «сделать дирижёром»).
+ */
+export function emitLocal(event: ServerEvent): void {
+  handlers.forEach((h) => h(event));
 }
 
 /** Схлопывает частые вызовы в один (агент пишет лог десятками строк в секунду). */

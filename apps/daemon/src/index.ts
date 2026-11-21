@@ -11,6 +11,10 @@ import {
 import { launchers } from "./acp/launchers.ts";
 import { SessionManager } from "./acp/session-manager.ts";
 import { HttpError, isTrustedRequest, readJson } from "./http.ts";
+import { Inbox } from "./inbox/inbox.ts";
+import { Conductors } from "./orchestration/conductor.ts";
+import { LinkStore } from "./orchestration/links.ts";
+import { handleMcp } from "./orchestration/mcp.ts";
 import { ClaudeCodeSource } from "./sources/claude-code/index.ts";
 import { SourceRegistry } from "./sources/registry.ts";
 
@@ -20,9 +24,15 @@ const DEFAULT_LIMIT = 500;
 const MAX_LIMIT = 5_000;
 
 const registry = new SourceRegistry([new ClaudeCodeSource()]);
-const sessions = new SessionManager(registry, launchers, (event) =>
-  server.publish("events", JSON.stringify(event)),
-);
+const publish = (event: ServerEvent) => server.publish("events", JSON.stringify(event));
+const inbox = new Inbox(registry, publish);
+const sessions = new SessionManager(registry, launchers, (event) => {
+  conductors.onEvent(event);
+  inbox.onEvent(event);
+  publish(event);
+});
+const conductors = new Conductors(new LinkStore(), sessions, registry, `http://127.0.0.1:${port}/mcp`);
+sessions.setHooks(conductors);
 
 /** Собранный интерфейс (apps/ui/dist), если он есть: демон отдаёт его сам. */
 const uiDist = resolve(import.meta.dir, "../../ui/dist");
@@ -39,7 +49,9 @@ const server = Bun.serve({
     "/api/projects/:projectId/sessions": guarded(async (req) => {
       const list = await registry.listSessions(req.params.projectId);
       if (!list) throw new HttpError(404, "Проект не найден");
-      return Response.json(list);
+      return Response.json(
+        list.map((s) => ({ ...s, ...conductors.roleOf(s.id) })),
+      );
     }),
 
     "/api/projects/:projectId/sessions/:sessionId": guarded(async (req) => {
@@ -47,12 +59,27 @@ const server = Bun.serve({
       const limit = Math.min(Math.max(1, Number.isFinite(raw) ? raw : DEFAULT_LIMIT), MAX_LIMIT);
       const detail = await registry.readSession(req.params.projectId, req.params.sessionId, { limit });
       if (!detail) throw new HttpError(404, "Сессия не найдена");
-      return Response.json(detail);
+      return Response.json({ ...detail, summary: { ...detail.summary, ...conductors.roleOf(detail.summary.id) } });
     }),
 
     // ── Управление живыми сессиями (ACP) ──
 
     "/api/live": guarded(async () => Response.json(sessions.state())),
+
+    // ── Входящие ──
+
+    "/api/inbox": guarded(async () => Response.json(inbox.list())),
+
+    // Тело: { id } — одна запись, { sessionId } — всё по сессии, {} — всё.
+    "/api/inbox/dismiss": {
+      POST: guarded(async (req) => {
+        const body = await readJson<{ id?: string; sessionId?: string }>(req);
+        if (body.id) inbox.dismiss(body.id);
+        else if (body.sessionId) inbox.dismissSession(body.sessionId);
+        else inbox.dismissAll();
+        return Response.json({ ok: true });
+      }),
+    },
 
     "/api/sessions": {
       POST: guarded(async (req) => {
@@ -75,6 +102,26 @@ const server = Bun.serve({
         return Response.json({ ok: true });
       }),
     },
+
+    "/api/sessions/:sessionId/children": guarded(async (req) =>
+      Response.json(conductors.children(req.params.sessionId)),
+    ),
+
+    // Сделать существующую сессию дирижёром. Инструменты она получит при следующем
+    // подключении (resume), поэтому подключённую сейчас сессию не трогаем.
+    "/api/sessions/:sessionId/conductor": {
+      POST: guarded(async (req) => {
+        await readJson<object>(req);
+        if (sessions.inspect(req.params.sessionId)) {
+          throw new HttpError(409, "Сессия подключена: сделать дирижёром можно после перезапуска демона");
+        }
+        conductors.markConductor(req.params.sessionId);
+        return Response.json({ ok: true });
+      }),
+    },
+
+    // MCP-инструменты дирижёров. Доступ — по Bearer-токену, выданному демоном сессии.
+    "/mcp": guarded((req) => handleMcp(req, { conductors, sessions, registry })),
 
     "/api/sessions/:sessionId/config": {
       POST: guarded(async (req) => {
@@ -114,8 +161,8 @@ const server = Bun.serve({
   },
 });
 
-registry.watch((event) => server.publish("events", JSON.stringify(event)));
-setInterval(() => server.publish("events", JSON.stringify({ type: "heartbeat" } satisfies ServerEvent)), HEARTBEAT_MS);
+registry.watch(publish);
+setInterval(() => publish({ type: "heartbeat" }), HEARTBEAT_MS);
 
 process.on("SIGINT", () => {
   sessions.dispose();

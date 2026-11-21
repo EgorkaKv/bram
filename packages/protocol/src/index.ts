@@ -27,6 +27,11 @@ export interface SessionSummary {
   lastPrompt?: string;
   updatedAt: string;
   sizeBytes: number;
+  /** Сессия — дирижёр: управляет суб-сессиями через MCP-инструменты Bram. */
+  conductor?: boolean;
+  /** Суб-сессия: id дирижёра, который её запустил (может быть в другом проекте). */
+  parentId?: string;
+  parentProjectId?: string;
 }
 
 /** Нормализованный элемент ленты сессии: не зависит от формата конкретного агента. */
@@ -90,6 +95,23 @@ export interface LiveSession {
   status: LiveStatus;
   error?: string;
   config: ConfigOption[];
+  /** Чем закончился последний ход: end_turn, cancelled, max_tokens… */
+  stopReason?: string;
+  conductor?: boolean;
+  parentId?: string;
+  parentProjectId?: string;
+}
+
+/** Суб-сессия дирижёра. Статус — из live, заголовок — из истории проекта. */
+export interface ChildSession {
+  sessionId: string;
+  projectId: string;
+  parentId: string;
+  /** Проект дирижёра (нет у связей, записанных до появления поля). */
+  parentProjectId?: string;
+  /** Исходная задача от дирижёра (первый промпт). */
+  task: string;
+  createdAt: string;
 }
 
 export type PermissionOptionKind = "allow_once" | "allow_always" | "reject_once" | "reject_always";
@@ -113,6 +135,28 @@ export interface LiveState {
   permissions: PermissionRequest[];
 }
 
+// ── Входящие: что ждёт внимания человека ───────────────────────────
+
+/**
+ * Запись во «Входящих». Запросы разрешений сюда не входят — они в LiveState.permissions
+ * (UI показывает их во «Входящих» вместе с этими записями).
+ *  - done: сессия, которой управляет Bram, закончила ход — посмотри результат.
+ *  - error: ход упал или процесс агента умер.
+ * Суб-сессии дирижёра «готово» сюда не пишут: их результат забирает дирижёр.
+ */
+export interface InboxItem {
+  id: string;
+  kind: "done" | "error";
+  sessionId: string;
+  projectId: string;
+  /** Заголовок сессии на момент события. */
+  title: string;
+  /** Начало последнего ответа агента или текст ошибки. */
+  preview?: string;
+  conductor?: boolean;
+  createdAt: string;
+}
+
 // ── Запросы UI → демон ─────────────────────────────────────────────
 
 /** Новая сессия: в существующем проекте (projectId) или в любой папке (cwd). */
@@ -123,6 +167,8 @@ export interface StartSessionRequest {
   prompt: string;
   /** Значения настроек при старте, например { mode: "bypassPermissions" }. */
   config?: Record<string, string>;
+  /** Сделать сессию дирижёром: она получит MCP-инструменты управления суб-сессиями. */
+  conductor?: boolean;
 }
 
 export interface StartSessionResponse {
@@ -153,7 +199,10 @@ export type ServerEvent =
   | { type: "session-changed"; projectId: string; sessionId: string }
   | { type: "projects-changed" }
   | { type: "live-changed"; session: LiveSession }
-  | { type: "live-removed"; sessionId: string }
+  /** reason — сессия отключилась не по запросу (например, умер процесс агента). */
+  | { type: "live-removed"; sessionId: string; reason?: string }
+  /** Список «Входящих» целиком: он маленький, проще слать полностью. */
+  | { type: "inbox"; items: InboxItem[] }
   | { type: "permission-requested"; request: PermissionRequest }
   | { type: "permission-resolved"; id: string; sessionId: string };
 

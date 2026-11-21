@@ -23,6 +23,46 @@ interface Entry {
   live: LiveSession;
   /** Сколько ходов (prompt) сейчас выполняется: агент умеет ставить их в очередь. */
   inflight: number;
+  /** Кто написал последнее сообщение: человек из UI или дирижёр. */
+  lastInputFrom?: InputOrigin;
+  /** Сколько ходов завершилось: отличает «снова idle» от «всё ещё тот же idle». */
+  turnsDone: number;
+}
+
+export type InputOrigin = "human" | "conductor";
+
+/** Что SessionManager спрашивает у слоя оркестрации. Реализация — orchestration/. */
+export interface SessionHooks {
+  /**
+   * MCP-серверы для session/new или session/resume. bind вызывается, когда
+   * sessionId известен (для новой сессии — после ответа агента).
+   */
+  mcpServers(opts: { conductor: boolean; sessionId?: string }): McpGrant;
+  isConductor(sessionId: string): boolean;
+  parentOf(sessionId: string): { parentId: string; parentProjectId?: string } | undefined;
+  childrenOf(sessionId: string): string[];
+}
+
+export interface McpGrant {
+  servers: acp.McpServer[];
+  /** `_meta` для session/new и session/resume (опции агента, напр. разрешённые инструменты). */
+  meta?: Record<string, unknown>;
+  bind(sessionId: string): void;
+}
+
+const NO_HOOKS: SessionHooks = {
+  mcpServers: () => ({ servers: [], bind: () => {} }),
+  isConductor: () => false,
+  parentOf: () => undefined,
+  childrenOf: () => [],
+};
+
+/** Снимок для слоя оркестрации: статус плюс то, чего нет в LiveSession. */
+export interface SessionInspection {
+  live: LiveSession;
+  lastInputFrom?: InputOrigin;
+  turnsDone: number;
+  pendingPermissions: PermissionRequest[];
 }
 
 interface PendingPermission {
@@ -38,6 +78,7 @@ export class SessionManager {
   private readonly sessions = new Map<string, Entry>();
   private readonly permissions = new Map<string, PendingPermission>();
   private readonly processes = new Map<AgentKind, AcpAgentProcess>();
+  private hooks: SessionHooks = NO_HOOKS;
 
   constructor(
     private readonly registry: SourceRegistry,
@@ -56,6 +97,23 @@ export class SessionManager {
     }
   }
 
+  setHooks(hooks: SessionHooks): void {
+    this.hooks = hooks;
+  }
+
+  inspect(sessionId: string): SessionInspection | undefined {
+    const entry = this.sessions.get(sessionId);
+    if (!entry) return undefined;
+    return {
+      live: entry.live,
+      lastInputFrom: entry.lastInputFrom,
+      turnsDone: entry.turnsDone,
+      pendingPermissions: [...this.permissions.values()]
+        .map((p) => p.request)
+        .filter((r) => r.sessionId === sessionId),
+    };
+  }
+
   state(): LiveState {
     return {
       sessions: [...this.sessions.values()].map((e) => e.live),
@@ -63,7 +121,14 @@ export class SessionManager {
     };
   }
 
-  async start(req: StartSessionRequest): Promise<StartSessionResponse> {
+  /**
+   * Новая сессия. beforeTrack вызывается сразу после создания, до первого
+   * события в UI: дирижёр успевает записать связь, и дерево не мигает.
+   */
+  async start(
+    req: StartSessionRequest,
+    opts: { origin?: InputOrigin; beforeTrack?: (sessionId: string, projectId: string) => void } = {},
+  ): Promise<StartSessionResponse> {
     if (!req.prompt?.trim()) throw new HttpError(400, "Пустой промпт");
 
     let agent: AgentKind;
@@ -86,11 +151,15 @@ export class SessionManager {
     const source = this.registry.source(agent);
     if (!source) throw new HttpError(400, `Агент ${agent} не поддерживается`);
     const ctx = await this.process(agent).agent();
-    const res = await ctx.request("session/new", { cwd, mcpServers: [] });
+    const mcp = this.hooks.mcpServers({ conductor: req.conductor === true });
+    const res = await ctx.request("session/new", { cwd, mcpServers: mcp.servers, _meta: mcp.meta });
+    mcp.bind(res.sessionId);
+    const projectId = source.projectIdForCwd(cwd);
+    opts.beforeTrack?.(res.sessionId, projectId);
 
     const entry = this.track({
       sessionId: res.sessionId,
-      projectId: source.projectIdForCwd(cwd),
+      projectId,
       agent,
       cwd,
       status: "idle",
@@ -99,18 +168,22 @@ export class SessionManager {
     for (const [configId, value] of Object.entries(req.config ?? {})) {
       await this.setConfig(res.sessionId, configId, value);
     }
-    this.runPrompt(entry, req.prompt);
+    this.runPrompt(entry, req.prompt, opts.origin ?? "human");
     return { sessionId: entry.live.sessionId, projectId: entry.live.projectId };
   }
 
   /** Сообщение в сессию. Незнакомую сессию сначала возобновляет из истории. */
-  async send(projectId: string, sessionId: string, text: string): Promise<void> {
+  async send(projectId: string, sessionId: string, text: string, origin: InputOrigin = "human"): Promise<void> {
     if (!text?.trim()) throw new HttpError(400, "Пустое сообщение");
     const entry = this.sessions.get(sessionId) ?? (await this.attach(projectId, sessionId));
-    this.runPrompt(entry, text);
+    this.runPrompt(entry, text, origin);
   }
 
+  /** Стоп. Стоп дирижёра останавливает и всё его дерево. */
   async cancel(sessionId: string): Promise<void> {
+    for (const childId of this.hooks.childrenOf(sessionId)) {
+      if (this.sessions.get(childId)?.inflight) await this.cancel(childId).catch(() => {});
+    }
     const entry = this.require(sessionId);
     // По протоколу клиент обязан ответить cancelled на все висящие запросы разрешений.
     for (const [id, pending] of this.permissions) {
@@ -156,7 +229,10 @@ export class SessionManager {
   }
 
   private track(live: LiveSession): Entry {
-    const entry: Entry = { live, inflight: 0 };
+    const parent = this.hooks.parentOf(live.sessionId);
+    if (parent) Object.assign(live, parent);
+    if (this.hooks.isConductor(live.sessionId)) live.conductor = true;
+    const entry: Entry = { live, inflight: 0, turnsDone: 0 };
     this.sessions.set(live.sessionId, entry);
     this.changed(entry);
     return entry;
@@ -169,7 +245,14 @@ export class SessionManager {
     const entry = this.track({ sessionId, projectId, agent, cwd: found.cwd, status: "starting", config: [] });
     try {
       const ctx = await this.process(agent).agent();
-      const res = await ctx.request("session/resume", { sessionId, cwd: found.cwd, mcpServers: [] });
+      const mcp = this.hooks.mcpServers({ conductor: this.hooks.isConductor(sessionId), sessionId });
+      mcp.bind(sessionId);
+      const res = await ctx.request("session/resume", {
+        sessionId,
+        cwd: found.cwd,
+        mcpServers: mcp.servers,
+        _meta: mcp.meta,
+      });
       entry.live.config = normalizeConfig(res.configOptions);
       this.setStatus(entry, "idle");
       return entry;
@@ -180,21 +263,31 @@ export class SessionManager {
     }
   }
 
-  private runPrompt(entry: Entry, text: string): void {
+  private runPrompt(entry: Entry, text: string, origin: InputOrigin): void {
     entry.inflight++;
+    entry.lastInputFrom = origin;
     entry.live.error = undefined;
+    entry.live.stopReason = undefined;
     this.setStatus(entry, "running");
     void this.process(entry.live.agent)
       .agent()
       .then((ctx) =>
         ctx.request("session/prompt", { sessionId: entry.live.sessionId, prompt: [{ type: "text", text }] }),
       )
+      .then((res) => {
+        entry.live.stopReason = res.stopReason;
+      })
       .catch((err: unknown) => {
         entry.live.error = errorMessage(err);
       })
       .finally(() => {
         entry.inflight = Math.max(0, entry.inflight - 1);
-        if (entry.inflight === 0) this.setStatus(entry, entry.live.error ? "error" : "idle");
+        entry.turnsDone++;
+        if (entry.inflight === 0) {
+          // Статус меняем всегда через changed: stopReason мог обновиться и без смены статуса.
+          entry.live.status = entry.live.error ? "error" : "idle";
+          this.changed(entry);
+        }
       });
   }
 
@@ -262,7 +355,7 @@ export class SessionManager {
       if (entry.live.agent !== agent) continue;
       // Сессию можно будет возобновить заново следующим сообщением.
       this.sessions.delete(sessionId);
-      this.emit({ type: "live-removed", sessionId });
+      this.emit({ type: "live-removed", sessionId, reason });
     }
     console.warn(`[${agent}] ${reason}`);
   }

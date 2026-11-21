@@ -1,4 +1,6 @@
 import type {
+  ChildSession,
+  InboxItem,
   LiveState,
   ProjectSummary,
   SessionDetail,
@@ -50,6 +52,10 @@ export const api = {
     }
   },
 
+  children: (sessionId: string) => request<ChildSession[]>(`/api/sessions/${enc(sessionId)}/children`),
+  /** 409, если сессия сейчас подключена. */
+  makeConductor: (sessionId: string) => post(`/api/sessions/${enc(sessionId)}/conductor`),
+
   live: () => request<LiveState>("/api/live"),
   startSession: (req: StartSessionRequest) => post<StartSessionResponse>("/api/sessions", req),
   prompt: (projectId: string, sessionId: string, text: string) =>
@@ -57,6 +63,9 @@ export const api = {
   cancel: (sessionId: string) => post(`/api/sessions/${enc(sessionId)}/cancel`),
   setConfig: (sessionId: string, configId: string, value: string) =>
     post(`/api/sessions/${enc(sessionId)}/config`, { configId, value }),
+  inbox: () => request<InboxItem[]>("/api/inbox"),
+  /** {id} — одна запись, {sessionId} — все по сессии, {} — всё. */
+  dismissInbox: (target: { id?: string; sessionId?: string } = {}) => post("/api/inbox/dismiss", target),
   answerPermission: (id: string, optionId?: string) => post(`/api/permissions/${enc(id)}`, { optionId }),
 };
 

@@ -1,0 +1,326 @@
+/* Вариант A «Папки». Сетка строки: [метка 16px] [заголовок] [время].
+   Все строки — групп, сессий, истории — делят эту сетку, левая граница одна. */
+
+.sb-a {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.sb-a-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* ── Панель ────────────────────────────────── */
+
+.sb-a-rail {
+  display: flex;
+  flex-direction: column;
+  width: 300px;
+  flex: none;
+  background: var(--bg-2);
+  border-right: 1px solid var(--border);
+  min-height: 0;
+}
+.sb-a-rail-head {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 40px;
+  padding: 0 6px 0 16px;
+}
+.sb-a-logo {
+  font-weight: 600;
+}
+.sb-a-folders {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 0 12px;
+}
+.sb-a-folder + .sb-a-folder {
+  margin-top: 6px;
+}
+
+/* Метка: одна колонка для точки, стрелки папки и «+». */
+.sb-a-mark {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 20px;
+}
+.sb-a-chev {
+  display: inline-block;
+  color: var(--text-dim);
+  font-size: 15px;
+  line-height: 1;
+  transition: transform 0.12s;
+}
+.sb-a-chev.open {
+  transform: rotate(90deg);
+}
+
+/* ── Заголовок группы (проект) ─────────────── */
+
+.sb-a-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 6px 0 8px;
+}
+.sb-a-group-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+}
+.sb-a-group-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-dim);
+}
+.sb-a-group:hover .sb-a-group-name {
+  color: var(--text);
+}
+.sb-a-hover {
+  visibility: hidden;
+  width: 22px;
+  height: 22px;
+}
+.sb-a-group:hover .sb-a-hover {
+  visibility: visible;
+}
+
+/* ── Строка ────────────────────────────────── */
+
+.sb-a-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 3px 12px 3px 8px;
+  line-height: 20px;
+}
+.sb-a-row:hover {
+  background: var(--bg-3);
+}
+.sb-a-row.selected {
+  background: var(--bg-3);
+  box-shadow: inset 2px 0 0 var(--text-dim);
+}
+/* Суб-сессии и история: отступ на одну колонку метки. */
+.sb-a-row.child {
+  padding-left: 32px;
+}
+.sb-a-row.muted {
+  color: var(--text-dim);
+}
+.sb-a-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.sb-a-title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sb-a-row.unread .sb-a-title {
+  font-weight: 600;
+}
+.sb-a-line {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--text-dim);
+}
+.sb-a-time,
+.sb-a-fold {
+  flex: none;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.sb-a-fold {
+  padding: 0 4px;
+  border-radius: 4px;
+}
+.sb-a-fold:hover {
+  color: var(--text);
+  background: var(--bg);
+}
+.sb-a-hist,
+.sb-a-add-btn {
+  color: var(--text-dim);
+}
+.sb-a-hist:hover,
+.sb-a-add-btn:hover {
+  color: var(--text);
+}
+
+/* ── Добавить проект ───────────────────────── */
+
+.sb-a-add {
+  margin-top: 6px;
+}
+.sb-a-menu {
+  display: flex;
+  flex-direction: column;
+  margin: 2px 8px 0 32px;
+  padding: 4px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.sb-a-menu button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px;
+  border-radius: 4px;
+}
+.sb-a-menu button:hover {
+  background: var(--bg-3);
+}
+.sb-a-menu .sb-dim {
+  margin-left: auto;
+  font-size: 12px;
+}
+
+/* ── Свёрнутая полоска ─────────────────────── */
+
+.sb-a-strip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: 44px;
+  flex: none;
+  padding: 8px 0;
+  background: var(--bg-2);
+  border-right: 1px solid var(--border);
+}
+.sb-a-strip-proj {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 6px;
+  color: var(--text-dim);
+  font-weight: 600;
+  text-align: center;
+}
+.sb-a-strip-proj:hover {
+  background: var(--bg-3);
+  color: var(--text);
+}
+.sb-a-strip-dot {
+  position: absolute;
+  right: 1px;
+  top: 1px;
+}
+
+/* ── Новая сессия ──────────────────────────── */
+
+.sb-a-new-body {
+  width: calc(100% - 24px);
+  max-width: 760px;
+  margin: 15vh auto 0;
+}
+.sb-a-new-body textarea {
+  width: 100%;
+  min-height: 120px;
+  padding: 12px;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+  outline: none;
+}
+.sb-a-new-body textarea:focus {
+  border-color: var(--text-dim);
+}
+.sb-a-new-bar {
+  display: flex;
+  align-items: center;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+/* ── Пусто: «Нужен ты» ─────────────────────── */
+
+.sb-a-empty {
+  flex: 1;
+  overflow-y: auto;
+  padding: 48px 24px;
+}
+.sb-a-empty > * {
+  max-width: 640px;
+  margin-left: auto;
+  margin-right: auto;
+}
+.sb-a-empty h2 {
+  margin-top: 0;
+  margin-bottom: 8px;
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-dim);
+}
+.sb-a-urgent {
+  padding: 8px 12px 8px 4px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.sb-a-urgent:hover {
+  background: var(--bg-2);
+}
+.sb-a-urgent-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.sb-a-urgent-head .sb-a-title {
+  flex: 1;
+}
+.sb-a-urgent-line,
+.sb-a-urgent-perm {
+  margin-left: 24px;
+}
+.sb-a-urgent-line {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.sb-a-urgent-perm .sb-perm {
+  margin: 4px 0 0;
+}
+.sb-a-hint {
+  flex: none;
+  font-size: 12px;
+}
+/* Цветная полоса проекта в пилюлях — лишний шум. */
+.sb-a .sb-pill-bar {
+  display: none;
+}

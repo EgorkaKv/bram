@@ -1,8 +1,8 @@
-import type { ProjectSummary } from "@bram/protocol";
+import type { ProjectSummary, SessionSummary } from "@bram/protocol";
 import { createEffect, createMemo, createResource, createSignal, For, on, Show } from "solid-js";
 import { api } from "../api.ts";
 import type { Selection } from "../App.tsx";
-import { connected, debounce, live, onLiveEvent } from "../live.ts";
+import { connected, debounce, inboxCount, live, onLiveEvent } from "../live.ts";
 import { reconciled } from "../reconciled.ts";
 import { ago } from "../time.ts";
 import { dominantStatus, StatusDot } from "./StatusDot.tsx";
@@ -10,7 +10,12 @@ import { dominantStatus, StatusDot } from "./StatusDot.tsx";
 const EXPANDED_KEY = "bram.expanded";
 const SESSIONS_PREVIEW = 15;
 
-export function Sidebar(props: { selection: Selection | null; onSelect: (s: Selection) => void }) {
+export function Sidebar(props: {
+  selection: Selection | null;
+  inboxOpen: boolean;
+  onSelect: (s: Selection) => void;
+  onOpenInbox: () => void;
+}) {
   const [projects, { refetch }] = createResource(api.projects, { storage: reconciled });
   const [filter, setFilter] = createSignal("");
   const [expanded, setExpanded] = createSignal<Set<string>>(
@@ -42,33 +47,33 @@ export function Sidebar(props: { selection: Selection | null; onSelect: (s: Sele
     return q ? list.filter((p) => `${p.name} ${p.cwd}`.toLowerCase().includes(q)) : list;
   });
 
-  /** «Входящие»: сессии, которые ждут решения человека. */
-  const waiting = createMemo(() => {
-    const ids = new Set(Object.values(live.permissions).map((p) => p.sessionId));
-    return Object.values(live.sessions).filter((s) => ids.has(s.sessionId));
-  });
-
-  const openNextWaiting = () => {
-    const s = waiting()[0];
-    if (s) props.onSelect({ projectId: s.projectId, sessionId: s.sessionId });
-  };
+  const permissionCount = () => Object.keys(live.permissions).length;
 
   return (
     <aside class="sidebar">
       <header class="sidebar-header">
         <span class="logo">Bram</span>
         <div class="header-right">
-          <Show when={waiting().length > 0}>
-            <button class="inbox" onClick={openNextWaiting} title="Открыть сессию, которая ждёт решения">
-              ждут тебя: {waiting().length}
-            </button>
-          </Show>
           <span
             class={`conn ${connected() ? "on" : "off"}`}
             title={connected() ? "Демон подключён" : "Нет связи с демоном"}
           />
         </div>
       </header>
+      <button
+        class="inbox-row"
+        classList={{ selected: props.inboxOpen }}
+        onClick={() => props.onOpenInbox()}
+        title="Разрешения, готовые ответы и ошибки"
+      >
+        <span class="inbox-icon">✉</span>
+        <span class="inbox-label">Входящие</span>
+        <Show when={inboxCount() > 0}>
+          <span class="inbox-count" classList={{ urgent: permissionCount() > 0 }}>
+            {inboxCount()}
+          </span>
+        </Show>
+      </button>
       <input
         class="filter"
         placeholder="Фильтр проектов…"
@@ -115,10 +120,27 @@ function ProjectNode(props: {
     if (props.open && "projectId" in e && e.projectId === props.project.id) refetchSoon();
   });
 
-  const shown = createMemo(() => {
+  /** Дети, чей дирижёр в этом же проекте, рисуются под ним, а не в общем списке. */
+  const tree = createMemo(() => {
     const list = sessions.latest ?? [];
-    return showAll() ? list : list.slice(0, SESSIONS_PREVIEW);
+    const ids = new Set(list.map((s) => s.id));
+    const children = new Map<string, SessionSummary[]>();
+    const roots: SessionSummary[] = [];
+    for (const s of list) {
+      if (s.parentId && ids.has(s.parentId)) {
+        const group = children.get(s.parentId);
+        if (group) group.push(s);
+        else children.set(s.parentId, [s]);
+      } else roots.push(s);
+    }
+    return { roots, children };
   });
+
+  const shown = createMemo(() => {
+    const roots = tree().roots;
+    return showAll() ? roots : roots.slice(0, SESSIONS_PREVIEW);
+  });
+  const childrenOf = (id: string) => tree().children.get(id) ?? [];
 
   const projectStatus = () =>
     dominantStatus(
@@ -151,25 +173,61 @@ function ProjectNode(props: {
         <div class="sessions">
           <For each={shown()}>
             {(s) => (
-              <button
-                class="session-row"
-                classList={{ selected: isSelected(s.id) }}
-                onClick={() => props.onSelect({ projectId: s.projectId, sessionId: s.id })}
-                title={s.lastPrompt ?? s.title}
-              >
-                <StatusDot status={live.sessions[s.id]?.status} updatedAt={s.updatedAt} />
-                <span class="session-title">{s.title}</span>
-                <span class="meta">{ago(s.updatedAt)}</span>
-              </button>
+              <>
+                <SessionRow
+                  session={s}
+                  selected={isSelected(s.id)}
+                  onSelect={props.onSelect}
+                  foreignChild={!!s.parentId}
+                />
+                <Show when={childrenOf(s.id).length > 0}>
+                  <div class="session-children">
+                    <For each={childrenOf(s.id)}>
+                      {(c) => <SessionRow session={c} selected={isSelected(c.id)} onSelect={props.onSelect} />}
+                    </For>
+                  </div>
+                </Show>
+              </>
             )}
           </For>
-          <Show when={!showAll() && (sessions.latest?.length ?? 0) > SESSIONS_PREVIEW}>
+          <Show when={!showAll() && tree().roots.length > SESSIONS_PREVIEW}>
             <button class="more" onClick={() => setShowAll(true)}>
-              ещё {(sessions.latest?.length ?? 0) - SESSIONS_PREVIEW}
+              ещё {tree().roots.length - SESSIONS_PREVIEW}
             </button>
           </Show>
         </div>
       </Show>
     </div>
+  );
+}
+
+function SessionRow(props: {
+  session: SessionSummary;
+  selected: boolean;
+  onSelect: (s: Selection) => void;
+  /** Суб-сессия, чей дирижёр в другом проекте: вложить некуда, ставим метку. */
+  foreignChild?: boolean;
+}) {
+  return (
+    <button
+      class="session-row"
+      classList={{ selected: props.selected }}
+      onClick={() => props.onSelect({ projectId: props.session.projectId, sessionId: props.session.id })}
+      title={props.session.lastPrompt ?? props.session.title}
+    >
+      <StatusDot status={live.sessions[props.session.id]?.status} updatedAt={props.session.updatedAt} />
+      <Show when={props.session.conductor}>
+        <span class="tag conductor" title="Дирижёр: управляет суб-сессиями">
+          ♫
+        </span>
+      </Show>
+      <Show when={props.foreignChild}>
+        <span class="tag" title="Суб-сессия дирижёра из другого проекта">
+          суб
+        </span>
+      </Show>
+      <span class="session-title">{props.session.title}</span>
+      <span class="meta">{ago(props.session.updatedAt)}</span>
+    </button>
   );
 }

@@ -1,0 +1,523 @@
+/* Вариант B «Мессенджер». */
+
+.sb-b {
+  display: grid;
+  grid-template-columns: 340px 1fr;
+  height: 100%;
+}
+.sb-b.narrow {
+  grid-template-columns: 64px 1fr;
+}
+
+.sb-b-list {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  background: var(--bg-2);
+  border-right: 1px solid var(--border);
+}
+.sb-b-main {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* ── Шапка, поиск, чипы ────────────────────── */
+
+.sb-b-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 10px 6px;
+}
+.sb-b-search {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 15px;
+  border: 1px solid transparent;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  outline: none;
+}
+.sb-b-search:focus {
+  border-color: var(--accent);
+}
+
+.sb-b-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 2px 10px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.sb-b-chip {
+  --pc: var(--text-dim);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 12px;
+  background: var(--bg-3);
+  color: var(--text-dim);
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+.sb-b-chip:hover {
+  color: var(--text);
+}
+.sb-b-chip.on {
+  color: var(--text);
+  background: #37373d;
+}
+.sb-b-chip.add {
+  padding: 0 9px;
+  font-size: 14px;
+}
+.sb-b-chip-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-dim);
+  display: none;
+}
+.sb-b-chip-x {
+  width: 0;
+  margin-right: -4px;
+  overflow: hidden;
+  color: var(--text-dim);
+  font-size: 13px;
+  line-height: 1;
+  transition: width 0.12s;
+}
+.sb-b-chip:hover .sb-b-chip-x {
+  width: 12px;
+}
+.sb-b-chip-x:hover {
+  color: var(--red);
+}
+
+.sb-b-add-wrap {
+  position: relative;
+}
+.sb-b-menu {
+  position: absolute;
+  top: 28px;
+  left: 0;
+  z-index: 20;
+  width: 280px;
+  padding: 4px;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 10px 30px #000a;
+}
+.sb-b-menu-title {
+  padding: 4px 8px 6px;
+  font-size: 11px;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.sb-b-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: 6px;
+  min-width: 0;
+}
+.sb-b-menu-item:hover {
+  background: var(--bg-3);
+}
+.sb-b-menu-path {
+  margin-left: auto;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 11px;
+  direction: rtl;
+}
+.sb-b-menu-empty {
+  padding: 6px 8px;
+}
+
+/* ── Список ────────────────────────────────── */
+
+.sb-b-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 0 12px;
+}
+.sb-b-section-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 10px 14px 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.sb-b-section-title.toggle:hover {
+  color: var(--text);
+}
+.sb-b-section-count {
+  font-weight: 400;
+  opacity: 0.7;
+}
+.sb-b-nothing {
+  padding: 24px;
+  text-align: center;
+  color: var(--text-dim);
+}
+.sb-b-tri {
+  display: inline-block;
+  font-size: 10px;
+  transition: transform 0.12s;
+}
+.sb-b-tri.open {
+  transform: rotate(90deg);
+}
+
+.sb-b-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 6px;
+  padding: 7px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  min-width: 0;
+}
+.sb-b-row:hover {
+  background: var(--bg-3);
+}
+.sb-b-row.selected {
+  background: #37373d;
+}
+.sb-b-row.muted {
+  opacity: 0.75;
+}
+.sb-b-row.child {
+  padding-top: 4px;
+  padding-bottom: 4px;
+  gap: 8px;
+}
+
+.sb-b-ava {
+  position: relative;
+  flex: none;
+  display: flex;
+}
+.sb-b-row.child .sb-b-ava .sb-avatar {
+  border-radius: 50%;
+}
+.sb-b-ava .sb-avatar,
+.sb-b-narrow-item .sb-avatar {
+  border-radius: 50%;
+}
+.sb-b-ava-dot {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--bg-2);
+}
+.sb-b-row:hover .sb-b-ava-dot {
+  background: var(--bg-3);
+}
+.sb-b-ava-dot .sb-dot {
+  opacity: 1;
+}
+.sb-b-ava-dot .sb-dot.idle {
+  display: none;
+}
+
+.sb-b-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
+}
+.sb-b-row-top,
+.sb-b-row-bottom {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.sb-b-row-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+.sb-b-row.unread .sb-b-row-title {
+  font-weight: 700;
+}
+.sb-b-row.child .sb-b-row-title {
+  font-size: 12.5px;
+}
+.sb-b-row-time {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.sb-b-row-line {
+  flex: 1;
+  min-width: 0;
+}
+
+.sb-b-fold {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  margin-top: 3px;
+  padding: 1px 6px 1px 4px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+.sb-b-fold:hover {
+  background: var(--bg);
+  color: var(--text);
+}
+
+/* ── Низ списка ────────────────────────────── */
+
+.sb-b-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--border);
+  font-size: 11.5px;
+}
+.sb-b-switch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.sb-b-switch:hover {
+  color: var(--text);
+}
+.sb-b-switch input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+/* ── Узкий режим ───────────────────────────── */
+
+.sb-b-narrow {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  height: 100%;
+  min-height: 0;
+  padding-top: 8px;
+}
+.sb-b-narrow-scroll {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  margin-top: 6px;
+  padding: 6px 0 12px;
+  overflow-y: auto;
+  scrollbar-width: none;
+  border-top: 1px solid var(--border);
+}
+.sb-b-narrow-item {
+  position: relative;
+  flex: none;
+  display: flex;
+  padding: 3px;
+  border-radius: 50%;
+}
+.sb-b-narrow-item:hover {
+  background: var(--bg-3);
+}
+.sb-b-narrow-item.selected {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.sb-b-narrow-item .sb-b-ava-dot {
+  right: 0;
+  bottom: 0;
+}
+.sb-b-narrow-sep {
+  flex: none;
+  width: 24px;
+  border-top: 1px solid var(--border);
+}
+.sb-b-tip {
+  position: fixed;
+  left: 70px;
+  z-index: 50;
+  transform: translateY(-50%);
+  width: 280px;
+  padding: 8px 10px;
+  background: var(--bg-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 8px 24px #000a;
+  pointer-events: none;
+}
+.sb-b-tip-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.sb-b-tip-proj {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 1px 0 3px;
+  font-size: 12px;
+}
+
+/* ── Новая сессия ──────────────────────────── */
+
+.sb-b-new {
+  display: grid;
+  place-items: center;
+  flex: 1;
+  padding: 24px;
+}
+.sb-b-new-card {
+  width: min(640px, 100%);
+  padding: 18px 20px;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+.sb-b-new-card h2 {
+  margin: 0 0 12px;
+  font-size: 16px;
+}
+.sb-b-new-projects {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.sb-b-new-input {
+  display: block;
+  width: 100%;
+  padding: 10px 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+  outline: none;
+}
+.sb-b-new-input:focus {
+  border-color: #3c3c3c;
+}
+.sb-b-new-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 12px;
+}
+.sb-b-new-actions .sb-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+/* ── Минимализм (2026-11-21): одна метка состояния, два размера шрифта ── */
+
+.sb-b-row {
+  gap: 10px;
+  padding: 6px 8px;
+}
+.sb-b-row-title {
+  font-weight: 400;
+}
+.sb-b-row.unread .sb-b-row-title {
+  font-weight: 600;
+}
+.sb-b-row-line {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.sb-b-row.child {
+  padding-top: 3px;
+  padding-bottom: 3px;
+}
+.sb-b-row.child .sb-b-row-title {
+  font-size: inherit;
+}
+/* Точка суб-сессии стоит в колонке аватара — заголовки выровнены с дирижёром. */
+.sb-b-kid-dot {
+  display: flex;
+  justify-content: center;
+  flex: none;
+  width: 34px;
+}
+.sb-b-fold {
+  flex: none;
+  align-self: auto;
+  margin: 0;
+  padding: 0 4px;
+  border: none;
+  background: none;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.sb-b-fold:hover {
+  color: var(--text);
+}
+.sb-b-section-title {
+  padding: 12px 16px 4px;
+  font-weight: 400;
+}
+.sb-b-chip {
+  background: none;
+}
+.sb-b-chip.on {
+  background: var(--bg-3);
+}
+
+/* Стрелка «История»: шеврон, а не мелкий треугольник — не путать с меткой состояния. */
+.sb-b-tri {
+  font-size: 0;
+}
+.sb-b-tri::before {
+  content: "›";
+  font-size: 14px;
+  line-height: 1;
+}

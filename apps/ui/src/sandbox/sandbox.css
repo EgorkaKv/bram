@@ -1,0 +1,937 @@
+/* Песочница интерфейса: общие куски. Варианты — в своих файлах variant-*.css.
+   Все классы с префиксом sb-, чтобы не пересекаться с настоящим UI. */
+
+.sb {
+  /* Палитра VS Code (Dark): почти монохром. Цвет только у того, что требует внимания. */
+  --bg: #191a1b; /* панели, чат */
+  --bg-2: #202122; /* поля ввода, карточки, полосы */
+  --bg-3: #2a2b2c; /* наведение, выделение */
+  --border: #2e2f30;
+  --text: #cccccc;
+  --text-dim: #8c8c8c;
+  --accent: #4daafc; /* ссылки, фокус */
+  --btn: #0078d4; /* основная кнопка, как в VS Code */
+  --amber: #d97757; /* ждёт тебя = оранжевый Claude */
+  --red: #f14c4c; /* errorForeground VS Code: отличим от оранжевого «ждёт» */
+  --green: #81b88b; /* только диффы */
+  --claude: #d97757;
+  --done: #e0e0e0; /* готово, не прочитано: белая точка, как «несохранён» в VS Code */
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.sb .error {
+  /* Глобальный .error настоящего UI добавляет отступы — модификаторы песочницы их не хотят. */
+  margin: 0;
+  font-size: inherit;
+}
+
+.sb-grow {
+  flex: 1;
+}
+.sb-dim {
+  color: var(--text-dim);
+}
+.sb-empty {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: var(--text-dim);
+  padding: 24px;
+  text-align: center;
+}
+
+/* ── Точки статуса ─────────────────────────── */
+
+.sb-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-dim);
+  opacity: 0.5;
+}
+.sb-dot.sm {
+  width: 6px;
+  height: 6px;
+}
+/* Мой ход: ничего не показываем — спокойная строка. Место держим ради выравнивания. */
+.sb-dot.idle {
+  background: transparent;
+}
+/* Работает: движение, а не цвет — вращающаяся дуга. */
+.sb-dot.starting,
+.sb-dot.running {
+  background: transparent;
+  opacity: 1;
+  border: 1.5px solid color-mix(in srgb, var(--text-dim) 30%, transparent);
+  border-top-color: var(--text);
+  animation: sb-spin 0.9s linear infinite;
+}
+.sb-dot.awaiting {
+  background: var(--amber);
+  opacity: 1;
+}
+.sb-dot.error {
+  background: var(--red);
+  opacity: 1;
+}
+.sb-dot.done {
+  background: var(--done);
+  opacity: 1;
+}
+@keyframes sb-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* ── Метки проекта ─────────────────────────── */
+
+.sb-ptag {
+  flex: none;
+  padding: 0;
+  font-size: 11.5px;
+  line-height: 17px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.sb-avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--sz);
+  height: var(--sz);
+  border-radius: 7px;
+  font-weight: 600;
+  font-size: calc(var(--sz) * 0.45);
+  color: var(--text);
+  background: var(--bg-3);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.sb-cond {
+  color: var(--text-dim);
+  font-size: 11px;
+}
+.sb-subdots {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+}
+.sb-time {
+  flex: none;
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+/* Подпись «что происходит» */
+.sb-line {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.sb-line.running,
+.sb-line.starting {
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+.sb-line.awaiting {
+  color: var(--amber);
+}
+.sb-line.error {
+  color: var(--red);
+}
+.sb-line.idle.unread {
+  color: var(--text);
+}
+
+/* ── Строка сессии ─────────────────────────── */
+
+.sb-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+.sb-row.two {
+  align-items: flex-start;
+  padding-top: 6px;
+  padding-bottom: 6px;
+}
+.sb-row.two .sb-dot {
+  margin-top: 6px;
+}
+.sb-row:hover {
+  background: var(--bg-3);
+}
+.sb-row.selected {
+  background: #37373d;
+}
+.sb-row-main {
+  flex: 1;
+  min-width: 0;
+}
+.sb-row-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.sb-row-title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sb-row.unread .sb-row-title {
+  font-weight: 600;
+}
+
+/* ── Карточка «на ладони» ──────────────────── */
+
+.sb-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px 10px;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-left: 2px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.sb-card:hover {
+  background: var(--bg-3);
+}
+.sb-card.selected {
+  background: #37373d;
+}
+.sb-card.a0 {
+  border-left-color: var(--amber);
+}
+.sb-card.a1 {
+  border-left-color: var(--red);
+}
+.sb-card-head,
+.sb-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.sb-card-title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+.sb-card.unread .sb-card-title {
+  font-weight: 600;
+  color: #fff;
+}
+.sb-card-foot {
+  font-size: 11px;
+}
+.sb-ctx {
+  display: none;
+  margin-left: auto;
+  width: 36px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--bg-3);
+  overflow: hidden;
+}
+.sb-ctx > span {
+  display: block;
+  height: 100%;
+  background: var(--text-dim);
+}
+.sb-card-subs {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-top: 2px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border);
+}
+.sb-card-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 2px 4px;
+  border-radius: 4px;
+  font-size: 12px;
+}
+.sb-card-sub:hover {
+  background: var(--bg);
+}
+.sb-card-sub-title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* ── Пилюли и статус-бар ───────────────────── */
+
+.sb-statusbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 30px;
+  padding: 0 8px;
+  background: var(--bg-2);
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  min-width: 0;
+}
+.sb-statusbar-pills {
+  display: flex;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.sb-counters {
+  display: flex;
+  gap: 10px;
+  flex: none;
+}
+.sb-count {
+  white-space: nowrap;
+}
+.sb-count.awaiting {
+  color: var(--amber);
+}
+.sb-count.error {
+  color: var(--red);
+}
+.sb-count.done {
+  color: var(--text);
+}
+.sb-count.running {
+  color: var(--text-dim);
+}
+.sb-pill {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  max-width: 220px;
+  height: 22px;
+  padding: 0 8px 0 10px;
+  border-radius: 4px;
+  background: none;
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.sb-pill:hover {
+  background: var(--bg-3);
+  color: var(--text);
+}
+.sb-pill.selected {
+  background: #37373d;
+}
+.sb-pill.a0 {
+  color: var(--amber);
+}
+.sb-pill.a1 {
+  color: var(--red);
+}
+.sb-pill-bar {
+  display: none;
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+}
+.sb-pill-title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.sb-tiny {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.sb-tiny:hover,
+.sb-tiny.on {
+  background: var(--bg-3);
+  color: var(--text);
+}
+
+/* ── Кнопки ────────────────────────────────── */
+
+.sb-btn {
+  padding: 4px 12px;
+  border-radius: 6px;
+  background: var(--bg-3);
+  border: 1px solid var(--border);
+  font-size: 12.5px;
+}
+.sb-btn:hover {
+  border-color: var(--text-dim);
+}
+.sb-btn.primary {
+  background: var(--btn);
+  border-color: var(--btn);
+  color: #fff;
+}
+.sb-btn.danger:hover {
+  border-color: var(--red);
+  color: var(--red);
+}
+.sb-icon {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  color: var(--text-dim);
+  text-align: center;
+}
+.sb-icon:hover {
+  background: var(--bg-3);
+  color: var(--text);
+}
+.sb-icon.on {
+  color: var(--text);
+  background: var(--bg-3);
+}
+.sb-link {
+  color: var(--accent);
+  font-size: 12px;
+}
+.sb-link:hover {
+  text-decoration: underline;
+}
+
+/* ── Панели чатов ──────────────────────────── */
+
+.sb-panes {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+.sb-panes > .sb-chat + .sb-chat {
+  border-left: 1px solid var(--border);
+}
+
+/* ── Чат ───────────────────────────────────── */
+
+.sb-chat {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+}
+.sb-chat.focused::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 2px;
+  background: var(--accent);
+  opacity: 0.6;
+  z-index: 1;
+}
+.sb-chat-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+.sb-chat-titles {
+  flex: 1;
+  min-width: 0;
+}
+.sb-chat-title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+.sb-chat-sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.sb-status-text.running {
+  color: var(--text-dim);
+}
+.sb-status-text.awaiting {
+  color: var(--amber);
+}
+.sb-status-text.error {
+  color: var(--red);
+}
+.sb-chat-actions {
+  display: flex;
+  gap: 2px;
+}
+.sb-chat-kids {
+  display: flex;
+  gap: 6px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.sb-kid {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 2px 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.sb-kid:hover {
+  background: var(--bg-3);
+  color: var(--text);
+}
+
+.sb-feed {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 0 8px;
+  min-height: 0;
+}
+.sb-feed > * {
+  max-width: 760px;
+  margin: 0 auto 10px;
+  padding: 0 18px;
+}
+.sb-msg-user {
+  padding: 8px 12px !important;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  white-space: pre-wrap;
+  max-width: 724px !important;
+}
+.sb-msg-asst {
+  line-height: 1.6;
+}
+.sb-msg-sys {
+  color: var(--text-dim);
+  font-size: 12px;
+  font-style: italic;
+}
+.sb-msg-sys.error {
+  color: var(--red);
+  font-style: normal;
+  font-family: var(--mono);
+}
+.sb-thinking > summary {
+  cursor: pointer;
+  color: var(--text-dim);
+  font-style: italic;
+  font-size: 12.5px;
+  list-style: none;
+}
+.sb-thinking > div {
+  margin-top: 4px;
+  padding-left: 12px;
+  border-left: 2px solid var(--border);
+  color: var(--text-dim);
+  font-size: 12.5px;
+}
+
+.sb-tool {
+  font-size: 12.5px;
+}
+.sb-tool > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+  min-width: 0;
+}
+.sb-tool > summary::-webkit-details-marker {
+  display: none;
+}
+.sb-tool-dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-dim);
+  opacity: 0.6;
+}
+.sb-tool.error .sb-tool-dot {
+  background: var(--red);
+  opacity: 1;
+}
+.sb-tool-name {
+  font-weight: 600;
+  color: var(--text);
+}
+.sb-tool-sum {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.sb-tool-out,
+.sb-diff,
+.sb-perm-input {
+  margin: 6px 0 0 15px;
+  padding: 8px 10px;
+  max-height: 240px;
+  overflow: auto;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font: 12px/1.5 var(--mono);
+  white-space: pre;
+}
+.sb-diff .add {
+  color: var(--green);
+  background: color-mix(in srgb, var(--green) 8%, transparent);
+}
+.sb-diff .del {
+  color: var(--red);
+  background: color-mix(in srgb, var(--red) 8%, transparent);
+}
+.sb-diff .hunk {
+  color: var(--text-dim);
+}
+
+.sb-working {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-dim);
+  font-size: 12.5px;
+  font-family: var(--mono);
+}
+.sb-spinner {
+  display: inline-block;
+  color: var(--claude);
+  animation: sb-spin 2.4s linear infinite;
+}
+@keyframes sb-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ── Разрешение ────────────────────────────── */
+
+.sb-perm {
+  padding: 10px 12px !important;
+  border: 1px solid color-mix(in srgb, var(--amber) 45%, var(--border));
+  background: var(--bg-2);
+  border-radius: var(--radius);
+  max-width: 724px !important;
+}
+.sb-perm.answered {
+  border-color: var(--border);
+  background: none;
+  opacity: 0.7;
+}
+.sb-perm.compact {
+  padding: 8px 10px !important;
+}
+.sb-perm-head {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  min-width: 0;
+  overflow: hidden;
+}
+.sb-perm-head > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+.sb-perm-icon {
+  color: var(--amber);
+}
+.sb-perm-input {
+  margin-left: 0;
+}
+.sb-perm-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+.sb-perm-answer {
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+/* ── Поле ввода (как в Claude Code для VS Code) ─ */
+
+.sb-composer {
+  width: calc(100% - 24px);
+  max-width: 760px;
+  margin: 4px auto 12px;
+  background: var(--bg-2);
+  border: 1px solid #3c3c3c;
+  border-radius: 8px;
+  transition: border-color 0.15s;
+}
+.sb-composer:focus-within {
+  border-color: color-mix(in srgb, var(--claude) 60%, var(--border));
+}
+.sb-composer textarea {
+  display: block;
+  width: 100%;
+  padding: 10px 12px 4px;
+  background: none;
+  border: none;
+  outline: none;
+  resize: none;
+  color: var(--text);
+  font: inherit;
+}
+.sb-composer-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px 6px;
+  font-size: 12px;
+}
+.sb-select select {
+  appearance: none;
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: none;
+  border: none;
+  color: var(--text-dim);
+  font: inherit;
+  cursor: pointer;
+}
+.sb-select select:hover {
+  background: var(--bg-3);
+  color: var(--text);
+}
+.sb-select option {
+  background: var(--bg-2);
+}
+.sb-ctx-text {
+  padding-left: 6px;
+}
+.sb-send {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: var(--claude);
+  color: #fff;
+  font-weight: 700;
+  text-align: center;
+}
+.sb-send:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.sb-send.stop {
+  background: var(--bg-3);
+  color: var(--text);
+  font-size: 11px;
+}
+
+/* ── Оболочка песочницы ────────────────────── */
+
+.sb-switcher {
+  position: fixed;
+  top: 6px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+/* Свёрнут до текущего варианта, раскрывается при наведении — меньше закрывает интерфейс. */
+.sb-switcher:not(:hover) .sb-switcher-bar > :not(.on) {
+  display: none;
+}
+.sb-switcher:not(:hover) .sb-switcher-bar {
+  opacity: 0.75;
+}
+.sb-switcher-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  background: color-mix(in srgb, var(--bg) 85%, transparent);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  box-shadow: 0 6px 24px #0008;
+  font-size: 12px;
+}
+.sb-switcher-bar button {
+  padding: 3px 9px;
+  border-radius: 6px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.sb-switcher-bar button:hover {
+  color: var(--text);
+  background: var(--bg-3);
+}
+.sb-switcher-bar button.on {
+  color: var(--text);
+  background: var(--bg-3);
+}
+.sb-switcher-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 3px;
+  background: var(--border);
+}
+.sb-note {
+  width: 380px;
+  padding: 12px 14px;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: 0 10px 30px #000a;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+.sb-note h3 {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+.sb-note ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+/* ── Чат: тело с панелью btw ───────────────── */
+
+.sb-chat-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+.sb-chat-main {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+.sb-btw-toggle {
+  width: auto;
+  padding: 0 8px;
+  gap: 4px;
+  display: flex;
+  font-size: 12px;
+}
+.sb-btw-count {
+  color: var(--text-dim);
+}
+.sb-btw {
+  display: flex;
+  flex-direction: column;
+  width: 320px;
+  flex: none;
+  border-left: 1px solid var(--border);
+  background: var(--bg);
+}
+.sb-btw-head {
+  display: flex;
+  align-items: center;
+  padding: 6px 8px 6px 14px;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+.sb-btw-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px 14px;
+}
+.sb-btw-empty {
+  font-size: 12.5px;
+}
+.sb-btw-item {
+  margin-bottom: 14px;
+  font-size: 12.5px;
+}
+.sb-btw-q {
+  margin-bottom: 4px;
+  color: var(--text);
+  font-weight: 600;
+}
+.sb-btw-input {
+  margin: 8px;
+  padding: 8px 10px;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  font: inherit;
+  resize: none;
+  outline: none;
+}
+.sb-btw-input:focus {
+  border-color: var(--text-dim);
+}
+
+/* Копировать промпт — только при наведении на сообщение. */
+.sb-msg-user {
+  position: relative;
+}
+.sb-copy {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--bg-3);
+  color: var(--text-dim);
+  font-size: 11px;
+  opacity: 0;
+  transition: opacity 0.1s;
+}
+.sb-msg-user:hover .sb-copy {
+  opacity: 1;
+}
+.sb-copy:hover {
+  color: var(--text);
+}
+
+/* Сброс .sb .error выше обнуляет и центрирование элементов ленты — вернуть. */
+.sb-feed > .error {
+  margin: 0 auto 10px;
+}
