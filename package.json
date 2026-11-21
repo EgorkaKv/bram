@@ -8,11 +8,13 @@
   ],
   "scripts": {
     "dev": "bun run --filter @bram/daemon --filter @bram/ui dev",
+    "dev:side": "bash scripts/dev-side.sh",
+    "release:local": "bash scripts/release-local.sh",
     "dev:daemon": "bun run --cwd apps/daemon dev",
     "dev:ui": "bun run --cwd apps/ui dev",
     "desktop": "bun run --cwd apps/desktop tauri dev",
     "build:ui": "bun run --cwd apps/ui build",
-    "deploy:vm": "bash scripts/deploy-vm.sh",
+    "deploy:vm": "bash scripts/deploy-vm.sh dev",
     "lint": "eslint .",
     "typecheck": "tsc -p apps/daemon --noEmit && tsc -p apps/ui --noEmit"
   },

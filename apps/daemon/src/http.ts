@@ -16,7 +16,8 @@ const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
  * в браузере, не должен иметь возможности дёрнуть его API (CSRF) или подменить
  * DNS на 127.0.0.1 (DNS rebinding).
  *  - Host обязан быть локальным.
- *  - Origin, если есть, обязан быть нашим UI: dev-сервер Vite, сам демон или окно Tauri.
+ *  - Origin, если есть, обязан быть нашим UI: dev-сервер Vite (BRAM_UI_PORT, по умолчанию 5173),
+ *    сам демон или окно Tauri.
  */
 export function isTrustedRequest(req: Request, port: number): boolean {
   const host = req.headers.get("host");
@@ -31,7 +32,7 @@ export function isTrustedRequest(req: Request, port: number): boolean {
     return false;
   }
   if (url.protocol === "tauri:" || url.hostname === "tauri.localhost") return true;
-  const okPort = url.port === "5173" || url.port === String(port);
+  const okPort = url.port === (process.env.BRAM_UI_PORT ?? "5173") || url.port === String(port);
   return LOCAL_HOSTS.has(url.hostname) && okPort;
 }
 

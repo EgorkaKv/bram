@@ -8,7 +8,8 @@ export default defineConfig({
   // Tauri ждёт фиксированный порт и сам показывает ошибки.
   clearScreen: false,
   server: {
-    port: 5173,
+    // Второй экземпляр для разработки рядом со стабильным: BRAM_UI_PORT=5174 (docs/dev-setup.md).
+    port: Number(process.env.BRAM_UI_PORT ?? 5173),
     strictPort: true,
     proxy: {
       "/api": daemon,
