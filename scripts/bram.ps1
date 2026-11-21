@@ -30,7 +30,7 @@ if (-not (Get-DaemonPid)) {
     -RedirectStandardOutput (Join-Path $logDir "daemon.log") `
     -RedirectStandardError (Join-Path $logDir "daemon.err.log")
   for ($i = 0; $i -lt 40 -and -not (Get-DaemonPid); $i++) { Start-Sleep -Milliseconds 250 }
-  if (-not (Get-DaemonPid)) { throw "Демон не запустился, см. $logDir\daemon.err.log" }
+  if (-not (Get-DaemonPid)) { throw "Daemon did not start, see $logDir\daemon.err.log" }
 }
 
 if (-not $NoWindow) {
