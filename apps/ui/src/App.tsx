@@ -1,67 +1,139 @@
-import { createSignal, Match, Switch } from "solid-js";
-import { InboxView } from "./components/InboxView.tsx";
+import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { Folders } from "./components/Folders.tsx";
 import { NewSessionView } from "./components/NewSessionView.tsx";
+import { Pult } from "./components/Pult.tsx";
 import { SessionView } from "./components/SessionView.tsx";
-import { Sidebar } from "./components/Sidebar.tsx";
+import { StatusBar } from "./components/StatusBar.tsx";
+import { live } from "./live.ts";
 import { setupNotifications } from "./notify.ts";
+import { loadProjectNames, loadSessionTitles } from "./titles.ts";
 
+/** Что открыто в панели: сессия или (sessionId: null) черновик новой сессии в проекте. */
 export interface Selection {
   projectId: string;
-  /** null = черновик новой сессии в проекте. */
   sessionId: string | null;
 }
 
-/** Что открыто справа: сессия/черновик или «Входящие». */
-export type View = Selection | "inbox";
+/** Открыть сессию: Ctrl/⌘+клик — рядом (до MAX_PANES), иначе в активной панели. */
+export type OpenFn = (sel: Selection, e?: MouseEvent | { split?: boolean }) => void;
 
-const STORAGE_KEY = "bram.selection";
+const MAX_PANES = 3;
+const STORAGE_KEY = "bram.panes";
 
-function loadView(): View | null {
+interface Saved {
+  panes: Selection[];
+  focus: number;
+  mode: "pult" | "session";
+}
+
+function load(): Saved {
   try {
-    const sel = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null") as View | null;
-    if (sel === "inbox") return sel;
-    return sel?.sessionId ? sel : null;
+    const s = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null") as Saved | null;
+    // Черновики новых сессий не восстанавливаем.
+    const panes = (s?.panes ?? []).filter((p) => p.sessionId);
+    return { panes, focus: Math.min(s?.focus ?? 0, Math.max(0, panes.length - 1)), mode: panes.length ? (s?.mode ?? "pult") : "pult" };
   } catch {
-    return null;
+    return { panes: [], focus: 0, mode: "pult" };
   }
 }
 
+const same = (a: Selection, b: Selection) => a.projectId === b.projectId && a.sessionId === b.sessionId;
+
+/**
+ * Два режима одного окна (docs/design/ui.md):
+ *  - пульт — когда чат не открыт: «Нужен ты» и колонки проектов с рабочими сессиями;
+ *  - сессия — слева папки проектов, справа 1–3 чата, снизу статус-бар. Esc — на пульт.
+ */
 export function App() {
-  const [view, setView] = createSignal<View | null>(loadView());
-  /** Выбранная сессия; null, если открыты «Входящие» или ничего. */
-  const selection = () => {
-    const v = view();
-    return v === "inbox" ? null : v;
+  const saved = load();
+  const [panes, setPanes] = createSignal<Selection[]>(saved.panes);
+  const [focus, setFocus] = createSignal(saved.focus);
+  const [mode, setMode] = createSignal<"pult" | "session">(saved.mode);
+
+  createEffect(() => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ panes: panes(), focus: focus(), mode: mode() } satisfies Saved));
+  });
+
+  const open: OpenFn = (sel, e) => {
+    const split = e instanceof MouseEvent ? e.ctrlKey || e.metaKey : !!e?.split;
+    const list = panes();
+    setMode("session");
+    const at = list.findIndex((p) => same(p, sel));
+    if (at >= 0) return setFocus(at);
+    if (!list.length) {
+      setPanes([sel]);
+      return setFocus(0);
+    }
+    if (split && list.length < MAX_PANES) {
+      setPanes([...list, sel]);
+      return setFocus(list.length);
+    }
+    const f = Math.min(focus(), list.length - 1);
+    setPanes(list.map((p, i) => (i === f ? sel : p)));
   };
 
-  const select = (sel: View) => {
-    setView(sel);
-    if (sel === "inbox" || sel.sessionId) localStorage.setItem(STORAGE_KEY, JSON.stringify(sel));
+  const close = (i: number) => {
+    const next = panes().filter((_, j) => j !== i);
+    setPanes(next);
+    setFocus(Math.min(focus(), Math.max(0, next.length - 1)));
+    if (!next.length) setMode("pult");
   };
+
+  /** Новая сессия стартовала из черновика: черновик заменяется сессией. */
+  const replace = (i: number, sel: Selection) => setPanes(panes().map((p, j) => (j === i ? sel : p)));
 
   setupNotifications();
+  loadProjectNames();
+  // Заголовки рабочих сессий нужны статус-бару и пульту (LiveSession их не несёт).
+  createEffect(() => {
+    for (const w of live.working) void loadSessionTitles(w.projectId);
+  });
+
+  onMount(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented && mode() === "session") setMode("pult");
+    };
+    window.addEventListener("keydown", onKey);
+    onCleanup(() => window.removeEventListener("keydown", onKey));
+  });
+
+  const openIds = () => panes().flatMap((p) => (p.sessionId ? [p.sessionId] : []));
 
   return (
-    <div class="layout">
-      <Sidebar
-        selection={selection()}
-        inboxOpen={view() === "inbox"}
-        onSelect={select}
-        onOpenInbox={() => select("inbox")}
-      />
-      <main class="main">
-        <Switch fallback={<div class="empty">Выберите сессию слева или начните новую кнопкой «+» у проекта</div>}>
-          <Match when={view() === "inbox"}>
-            <InboxView onSelect={select} />
-          </Match>
-          <Match when={selection()?.sessionId === null ? selection() : undefined} keyed>
-            {(sel) => <NewSessionView projectId={sel.projectId} onStarted={select} />}
-          </Match>
-          <Match when={selection()?.sessionId ? selection() : undefined} keyed>
-            {(sel) => <SessionView projectId={sel.projectId} sessionId={sel.sessionId!} onSelect={select} />}
-          </Match>
-        </Switch>
-      </main>
-    </div>
+    <Show when={mode() === "session" && panes().length} fallback={<Pult onOpen={open} />}>
+      <div class="layout">
+        <div class="layout-body">
+          <Folders openIds={openIds()} onOpen={open} onHome={() => setMode("pult")} />
+          <main class="panes">
+            <For each={panes()}>
+              {(p, i) => (
+                <Show
+                  when={p.sessionId}
+                  fallback={
+                    <NewSessionView
+                      projectId={p.projectId}
+                      onStarted={(sel) => replace(i(), sel)}
+                      onClose={() => close(i())}
+                    />
+                  }
+                >
+                  {(sid) => (
+                    <SessionView
+                      projectId={p.projectId}
+                      sessionId={sid()}
+                      focused={panes().length > 1 && focus() === i()}
+                      onFocus={() => setFocus(i())}
+                      onClose={() => close(i())}
+                      onOpen={open}
+                    />
+                  )}
+                </Show>
+              )}
+            </For>
+          </main>
+        </div>
+        <StatusBar openIds={openIds()} onOpen={open} />
+      </div>
+    </Show>
   );
 }

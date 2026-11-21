@@ -4,6 +4,7 @@ import {
   type LiveSession,
   type PermissionRequest,
   type ServerEvent,
+  type WorkingEntry,
 } from "@bram/protocol";
 import { createSignal, onCleanup } from "solid-js";
 import { createStore, produce, reconcile } from "solid-js/store";
@@ -21,7 +22,9 @@ const [live, setLive] = createStore<{
   permissions: Record<string, PermissionRequest>;
   /** Свежие первыми, как отдаёт демон. */
   inbox: InboxItem[];
-}>({ sessions: {}, permissions: {}, inbox: [] });
+  /** Рабочий набор: сессии, с которыми человек работает сейчас (в порядке добавления). */
+  working: WorkingEntry[];
+}>({ sessions: {}, permissions: {}, inbox: [], working: [] });
 
 export { live };
 
@@ -46,12 +49,17 @@ export function inboxFor(sessionId: string): InboxItem[] {
   return live.inbox.filter((i) => i.sessionId === sessionId);
 }
 
+export function isWorking(sessionId: string): boolean {
+  return live.working.some((w) => w.sessionId === sessionId);
+}
+
 export function permissionsFor(sessionId: string): PermissionRequest[] {
   return Object.values(live.permissions).filter((p) => p.sessionId === sessionId);
 }
 
 async function syncLive(): Promise<void> {
-  const [state, inbox] = await Promise.all([api.live(), api.inbox()]);
+  const [state, inbox, working] = await Promise.all([api.live(), api.inbox(), api.working()]);
+  setLive("working", reconcile(working, { key: "sessionId" }));
   syncRecord("sessions", Object.fromEntries(state.sessions.map((s) => [s.sessionId, s])));
   syncRecord("permissions", Object.fromEntries(state.permissions.map((p) => [p.id, p])));
   setLive("inbox", reconcile(inbox, { key: "id" }));
@@ -89,6 +97,9 @@ function applyLive(event: ServerEvent): void {
       break;
     case "inbox":
       setLive("inbox", reconcile(event.items, { key: "id" }));
+      break;
+    case "working":
+      setLive("working", reconcile(event.items, { key: "sessionId" }));
       break;
   }
 }

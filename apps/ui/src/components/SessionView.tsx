@@ -1,19 +1,29 @@
 import type { ChildSession, LiveStatus, SessionItem } from "@bram/protocol";
 import { createEffect, createResource, createSignal, For, Match, on, Show, Switch } from "solid-js";
 import { api } from "../api.ts";
-import type { Selection } from "../App.tsx";
-import { debounce, emitLocal, inboxFor, live, onLiveEvent, permissionsFor } from "../live.ts";
+import type { OpenFn } from "../App.tsx";
+import { debounce, emitLocal, inboxFor, isWorking, live, onLiveEvent, permissionsFor } from "../live.ts";
 import { windowFocused } from "../notify.ts";
 import { reconciled } from "../reconciled.ts";
+import { stateOf } from "../state.ts";
 import { ago, isActive } from "../time.ts";
+import { projectName, sessionTitle } from "../titles.ts";
+import { take, useChildren } from "../workspace.ts";
 import { Composer } from "./Composer.tsx";
 import { ConfigBar } from "./ConfigBar.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { PermissionCard } from "./PermissionCard.tsx";
 import { StatusDot } from "./StatusDot.tsx";
 
-/** Монтируется заново на каждую выбранную сессию (см. keyed Show в App). */
-export function SessionView(props: { projectId: string; sessionId: string; onSelect: (sel: Selection) => void }) {
+/** Чат одной сессии. Монтируется заново на каждую сессию в панели (For по объектам панелей в App). */
+export function SessionView(props: {
+  projectId: string;
+  sessionId: string;
+  focused?: boolean;
+  onFocus?: () => void;
+  onClose?: () => void;
+  onOpen: OpenFn;
+}) {
   // reconciled: при обновлении меняются только новые/изменённые элементы ленты,
   // DOM остальных (и раскрытые блоки инструментов) сохраняется.
   const [detail, { refetch }] = createResource(() => api.session(props.projectId, props.sessionId), {
@@ -83,7 +93,7 @@ export function SessionView(props: { projectId: string; sessionId: string; onSel
     try {
       await api.makeConductor(props.sessionId);
       await refetch();
-      // Демон об этом события не шлёт: обновим и дерево слева.
+      // Демон об этом события не шлёт: обновим и списки.
       emitLocal({ type: "session-changed", projectId: props.projectId, sessionId: props.sessionId });
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
@@ -94,69 +104,91 @@ export function SessionView(props: { projectId: string; sessionId: string; onSel
 
   const openParent = () => {
     const id = parentId();
-    if (id) props.onSelect({ projectId: parentProjectId(), sessionId: id });
+    if (id) props.onOpen({ projectId: parentProjectId(), sessionId: id });
   };
 
   const busy = () => session()?.status === "running" || session()?.status === "awaiting-permission";
   /** Сессия идёт в другом клиенте (VS Code, терминал), а мы к ней не подключены. */
   const activeElsewhere = () => !session() && !!detail.latest && isActive(detail.latest.summary.updatedAt);
+  const statusText = () => (activeElsewhere() ? "идёт в другом окне" : STATUS_TEXT[session()?.status ?? "none"]);
+  /** Из истории: не в рабочем наборе и не суб-сессия (те живут в дирижёре). */
+  const fromHistory = () => !isWorking(props.sessionId) && !parentId();
+  const [taking, setTaking] = createSignal(false);
 
   return (
-    <div class="session">
-      <header class="session-header">
-        <div class="session-heading">
-          <StatusDot status={session()?.status} updatedAt={detail.latest?.summary.updatedAt} />
-          <h1>{detail.latest?.summary.title ?? "Новая сессия"}</h1>
-          <Show when={isConductor()}>
-            <span class="tag conductor" title="Дирижёр: управляет суб-сессиями">
-              ♫ дирижёр
-            </span>
-          </Show>
-          <span class="status-text">{STATUS_TEXT[session()?.status ?? "none"]}</span>
-          <div class="heading-actions">
-            <Show when={parentId()}>
-              <button class="link" onClick={openParent}>
-                ← дирижёр
-              </button>
+    <section class="chat" classList={{ focused: props.focused }} onMouseDown={() => props.onFocus?.()}>
+      <header class="chat-head">
+        <div class="chat-titles">
+          <div class="chat-title">{detail.latest?.summary.title ?? sessionTitle(props.sessionId) ?? "Новая сессия"}</div>
+          <div class="chat-sub">
+            <span title={session()?.cwd}>{projectName(props.projectId)}</span>
+            <Show when={statusText()}>
+              <span>·</span>
+              <span class={`status-text ${session()?.status ?? ""}`}>{statusText()}</span>
             </Show>
-            <Show when={summary() && !isConductor() && !session()}>
-              <button
-                class="btn small"
-                disabled={marking()}
-                onClick={() => void makeConductor()}
-                title="Сессия получит инструменты запуска суб-сессий при следующем подключении"
-              >
-                Сделать дирижёром
+            <Show when={detail.latest}>
+              {(d) => (
+                <>
+                  <span>·</span>
+                  <span>{ago(d().summary.updatedAt)}</span>
+                  <Show when={d().totalItems > d().items.length}>
+                    <span>· последние {d().items.length} из {d().totalItems}</span>
+                  </Show>
+                </>
+              )}
+            </Show>
+            <Show when={parentId()}>
+              <span>·</span>
+              <button class="link" onClick={openParent}>
+                из «{sessionTitle(parentId()!) ?? "дирижёра"}»
               </button>
             </Show>
           </div>
         </div>
-        <div class="meta">
-          <Show when={detail.latest} fallback={session()?.cwd ?? ""}>
-            {(d) => (
-              <>
-                {d().summary.agent} · {ago(d().summary.updatedAt)} · {d().totalItems} событий
-                <Show when={d().totalItems > d().items.length}> · показаны последние {d().items.length}</Show>
-              </>
-            )}
+        <div class="chat-actions">
+          <Show when={summary() && !isConductor() && !session()}>
+            <button
+              class="btn small"
+              disabled={marking()}
+              onClick={() => void makeConductor()}
+              title="Сессия получит инструменты запуска суб-сессий при следующем подключении"
+            >
+              Сделать дирижёром
+            </button>
+          </Show>
+          <Show when={props.onClose}>
+            <button class="icon" onClick={() => props.onClose?.()} title="Закрыть">
+              ✕
+            </button>
           </Show>
         </div>
-        <Show when={session()?.config.length}>
-          <ConfigBar
-            config={session()!.config}
-            onChange={(configId, value) => void api.setConfig(props.sessionId, configId, value).catch(alert)}
-          />
-        </Show>
-        <Show when={session()?.error}>
-          <div class="composer-error">{session()!.error}</div>
-        </Show>
-        <Show when={actionError()}>
-          <div class="composer-error">{actionError()}</div>
-        </Show>
       </header>
 
       <Show when={isConductor()}>
-        <ChildrenPanel sessionId={props.sessionId} projectId={props.projectId} onSelect={props.onSelect} />
+        <ChildrenStrip sessionId={props.sessionId} projectId={props.projectId} onOpen={props.onOpen} />
+      </Show>
+
+      <Show when={fromHistory()}>
+        <div class="history-banner">
+          Из истории — не в рабочем наборе. Напишешь — попадёт туда сама.
+          <button
+            class="link"
+            disabled={taking()}
+            onClick={() => {
+              setTaking(true);
+              void take(props.sessionId, props.projectId).finally(() => setTaking(false));
+            }}
+          >
+            Взять в работу
+          </button>
+        </div>
+      </Show>
+
+      <Show when={session()?.error}>
+        <div class="error-text chat-error">{session()!.error}</div>
+      </Show>
+      <Show when={actionError()}>
+        <div class="error-text chat-error">{actionError()}</div>
       </Show>
 
       <div class="feed" ref={scroller} onScroll={onScroll}>
@@ -166,9 +198,14 @@ export function SessionView(props: { projectId: string; sessionId: string; onSel
         >
           {(d) => <For each={d().items}>{(item) => <FeedItem item={item} />}</For>}
         </Show>
+        <For each={permissions()}>{(p) => <PermissionCard request={p} />}</For>
+        <Show when={session()?.status === "running" || session()?.status === "starting"}>
+          <div class="working">
+            <span class="spinner">✻</span> {session()?.status === "starting" ? "Подключается…" : "Работает…"}
+          </div>
+        </Show>
       </div>
 
-      <For each={permissions()}>{(p) => <PermissionCard request={p} />}</For>
       <Show when={activeElsewhere()}>
         <div class="notice">
           Сессия сейчас идёт в другом окне. Сообщение отсюда подключит её и здесь: два клиента одновременно могут
@@ -178,83 +215,57 @@ export function SessionView(props: { projectId: string; sessionId: string; onSel
       <Composer
         placeholder={session() ? "Сообщение агенту… (Enter — отправить)" : "Продолжить сессию… (Enter — отправить)"}
         busy={busy()}
+        autofocus={props.focused}
         onStop={() => void api.cancel(props.sessionId).catch(alert)}
         onSend={(text) => api.prompt(props.projectId, props.sessionId, text)}
-      />
-    </div>
-  );
-}
-
-const TASK_PREVIEW = 120;
-
-/** Суб-сессии дирижёра со статусами; клик открывает сессию. */
-function ChildrenPanel(props: { sessionId: string; projectId: string; onSelect: (sel: Selection) => void }) {
-  const [children, { refetch }] = createResource(
-    () => props.sessionId,
-    // id нужен reconciled: элементы сливаются по нему.
-    async (id) => (await api.children(id)).map((c) => ({ ...c, id: c.sessionId })),
-    { storage: reconciled },
-  );
-
-  const refetchSoon = debounce(() => void refetch(), 500);
-  // eslint-disable-next-line solid/reactivity -- обработчик события: props читаются в момент события
-  onLiveEvent((e) => {
-    if (e.type === "live-changed" && e.session.parentId === props.sessionId) refetchSoon();
-    else if (
-      e.type === "session-changed" &&
-      (e.sessionId === props.sessionId || children.latest?.some((c) => c.sessionId === e.sessionId))
-    ) {
-      refetchSoon();
-    }
-  });
-
-  const errorText = (): string => {
-    const err: unknown = children.error;
-    return err instanceof Error ? err.message : String(err);
-  };
-
-  return (
-    <section class="children-panel">
-      <div class="children-title">Суб-сессии · {children.latest?.length ?? 0}</div>
-      <Show
-        when={children.latest?.length}
-        fallback={
-          <div class="meta">
-            {children.error ? `Ошибка: ${errorText()}` : children.loading ? "Загрузка…" : "Дирижёр ещё не запускал суб-сессий"}
-          </div>
-        }
       >
-        <For each={children.latest}>
-          {(c) => <ChildRow child={c} parentProjectId={props.projectId} onSelect={props.onSelect} />}
-        </For>
-      </Show>
+        <Show when={session()?.config.length}>
+          <ConfigBar
+            config={session()!.config}
+            onChange={(configId, value) => void api.setConfig(props.sessionId, configId, value).catch(alert)}
+          />
+        </Show>
+      </Composer>
     </section>
   );
 }
 
-function ChildRow(props: { child: ChildSession; parentProjectId: string; onSelect: (sel: Selection) => void }) {
-  const liveSession = () => live.sessions[props.child.sessionId];
-  const task = () => {
-    const t = props.child.task.replace(/\s+/g, " ").trim();
+const TASK_PREVIEW = 60;
+
+/** Суб-сессии дирижёра полосой под шапкой; клик открывает сессию. */
+function ChildrenStrip(props: { sessionId: string; projectId: string; onOpen: OpenFn }) {
+  const children = useChildren(() => props.sessionId);
+  return (
+    <div class="kids">
+      <span class="kids-title">Суб-сессии</span>
+      <Show
+        when={children.latest?.length}
+        fallback={<span class="dim">{children.loading ? "Загрузка…" : "ещё не запускались"}</span>}
+      >
+        <For each={children.latest}>
+          {(c) => <ChildChip child={c} parentProjectId={props.projectId} onOpen={props.onOpen} />}
+        </For>
+      </Show>
+    </div>
+  );
+}
+
+function ChildChip(props: { child: ChildSession; parentProjectId: string; onOpen: OpenFn }) {
+  const title = () => {
+    const t = sessionTitle(props.child.sessionId) ?? props.child.task.replace(/\s+/g, " ").trim();
     return t.length > TASK_PREVIEW ? `${t.slice(0, TASK_PREVIEW)}…` : t;
   };
   return (
     <button
-      class="child-row"
+      class="kid"
       title={props.child.task}
-      onClick={() => props.onSelect({ projectId: props.child.projectId, sessionId: props.child.sessionId })}
+      onClick={(e) => props.onOpen({ projectId: props.child.projectId, sessionId: props.child.sessionId }, e)}
     >
-      <span class="child-status">
-        <StatusDot status={liveSession()?.status} />
-      </span>
-      <span class="child-task">{task()}</span>
+      <StatusDot state={stateOf(props.child.sessionId)} size="sm" />
+      {title()}
       <Show when={props.child.projectId !== props.parentProjectId}>
-        <span class="tag" title={liveSession()?.cwd ?? props.child.projectId}>
-          другой проект
-        </span>
+        <span class="dim">{projectName(props.child.projectId)}</span>
       </Show>
-      <span class="meta">{liveSession() ? STATUS_TEXT[liveSession()!.status] : "не подключена"}</span>
-      <span class="meta">{ago(props.child.createdAt)}</span>
     </button>
   );
 }
@@ -262,21 +273,43 @@ function ChildRow(props: { child: ChildSession; parentProjectId: string; onSelec
 const STATUS_TEXT: Record<LiveStatus | "none", string> = {
   none: "",
   starting: "подключается…",
-  idle: "ждёт сообщения",
-  running: "работает…",
+  idle: "",
+  running: "работает",
   "awaiting-permission": "ждёт твоего решения",
   error: "ошибка",
 };
+
+function CopyButton(props: { text: string }) {
+  const [done, setDone] = createSignal(false);
+  return (
+    <button
+      class="copy"
+      title="Копировать промпт"
+      onClick={() => {
+        void navigator.clipboard?.writeText(props.text);
+        setDone(true);
+        setTimeout(() => setDone(false), 1200);
+      }}
+    >
+      {done() ? "скопировано" : "копировать"}
+    </button>
+  );
+}
 
 function FeedItem(props: { item: SessionItem }) {
   return (
     <Switch>
       <Match when={props.item.kind === "user" && props.item}>
-        {(item) => <div class="msg user">{item().text}</div>}
+        {(item) => (
+          <div class="msg-user">
+            {item().text}
+            <CopyButton text={item().text} />
+          </div>
+        )}
       </Match>
       <Match when={props.item.kind === "assistant" && props.item}>
         {(item) => (
-          <div class="msg assistant">
+          <div class="msg-assistant">
             <Markdown text={item().text} />
           </div>
         )}
@@ -285,22 +318,22 @@ function FeedItem(props: { item: SessionItem }) {
         {(item) => {
           const tool = item() as Extract<SessionItem, { kind: "tool" }>;
           return (
-            <details class="tool" classList={{ error: !!tool.isError }}>
+            <details class="tool" classList={{ error: !!tool.isError, pending: tool.output === undefined }}>
               <summary>
-                <span class="tool-status">{tool.output === undefined ? "…" : tool.isError ? "✗" : "✓"}</span>
+                <span class="tool-dot" />
                 <span class="tool-name">{tool.name}</span>
                 <span class="tool-summary">{tool.summary}</span>
               </summary>
-              <pre class="tool-io">{tool.input}</pre>
+              <pre class="io">{tool.input}</pre>
               <Show when={tool.output}>
-                <pre class="tool-io output">{tool.output}</pre>
+                <pre class="io">{tool.output}</pre>
               </Show>
             </details>
           );
         }}
       </Match>
       <Match when={props.item.kind === "system" && props.item}>
-        {(item) => <div class="msg system">{item().text}</div>}
+        {(item) => <div class="msg-system">{item().text}</div>}
       </Match>
     </Switch>
   );

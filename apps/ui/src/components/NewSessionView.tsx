@@ -1,6 +1,7 @@
-import { createResource, createSignal, For } from "solid-js";
+import { createSignal, For } from "solid-js";
 import { api } from "../api.ts";
 import type { Selection } from "../App.tsx";
+import { projectName } from "../titles.ts";
 import { Composer } from "./Composer.tsx";
 
 const MODE_KEY = "bram.newSessionMode";
@@ -8,10 +9,10 @@ const CONDUCTOR_KEY = "bram.newSessionConductor";
 
 /**
  * Режимы разрешений Claude Code при старте. Настоящий список агент отдаёт только
- * после создания сессии; дальше режим меняется из шапки сессии.
+ * после создания сессии; дальше режим меняется в полосе поля ввода сессии.
  */
 const MODES = [
-  { value: "", name: "Как в настройках агента" },
+  { value: "", name: "Режим из настроек агента" },
   { value: "auto", name: "Auto — агент решает сам" },
   { value: "acceptEdits", name: "Accept edits — правки без вопросов" },
   { value: "bypassPermissions", name: "Bypass — без ограничений" },
@@ -19,9 +20,8 @@ const MODES = [
   { value: "default", name: "Manual — спрашивать всё" },
 ];
 
-export function NewSessionView(props: { projectId: string; onStarted: (sel: Selection) => void }) {
-  const [projects] = createResource(api.projects);
-  const project = () => projects()?.find((p) => p.id === props.projectId);
+/** Черновик новой сессии в панели. Сессия попадает в рабочий набор сама (это делает демон). */
+export function NewSessionView(props: { projectId: string; onStarted: (sel: Selection) => void; onClose?: () => void }) {
   const [mode, setMode] = createSignal(localStorage.getItem(MODE_KEY) ?? "");
   const [conductor, setConductor] = createSignal(localStorage.getItem(CONDUCTOR_KEY) === "1");
 
@@ -36,26 +36,35 @@ export function NewSessionView(props: { projectId: string; onStarted: (sel: Sele
   };
 
   return (
-    <div class="session">
-      <header class="session-header">
-        <h1>Новая сессия</h1>
-        <div class="meta">{project()?.cwd ?? props.projectId}</div>
+    <section class="chat">
+      <header class="chat-head">
+        <div class="chat-titles">
+          <div class="chat-title">Новая сессия</div>
+          <div class="chat-sub">{projectName(props.projectId)}</div>
+        </div>
+        <div class="chat-actions">
+          <button class="icon" onClick={() => props.onClose?.()} title="Закрыть">
+            ✕
+          </button>
+        </div>
       </header>
-      <div class="feed new-session">
-        <label class="config">
-          <span>Режим разрешений</span>
-          <select
-            value={mode()}
-            onChange={(e) => {
-              setMode(e.currentTarget.value);
-              localStorage.setItem(MODE_KEY, e.currentTarget.value);
-            }}
+      <div class="new-session">
+        <Composer placeholder="Что сделать? Enter — запустить агента" onSend={start} autofocus>
+          <label class="select" title="Режим разрешений">
+            <select
+              value={mode()}
+              onChange={(e) => {
+                setMode(e.currentTarget.value);
+                localStorage.setItem(MODE_KEY, e.currentTarget.value);
+              }}
+            >
+              <For each={MODES}>{(m) => <option value={m.value}>{m.name}</option>}</For>
+            </select>
+          </label>
+          <label
+            class="toggle"
+            title="Дирижёр сможет запускать суб-сессии в любых проектах и ждать их результата. Разрешения суб-сессий решаешь ты."
           >
-            <For each={MODES}>{(m) => <option value={m.value}>{m.name}</option>}</For>
-          </select>
-        </label>
-        <div>
-          <label class="toggle">
             <input
               type="checkbox"
               checked={conductor()}
@@ -64,15 +73,10 @@ export function NewSessionView(props: { projectId: string; onStarted: (sel: Sele
                 localStorage.setItem(CONDUCTOR_KEY, e.currentTarget.checked ? "1" : "0");
               }}
             />
-            <span>Дирижёр</span>
+            Дирижёр
           </label>
-          <p class="hint">
-            Дирижёр сможет запускать суб-сессии в любых проектах и ждать их результата. Разрешения суб-сессий решаешь
-            ты.
-          </p>
-        </div>
+        </Composer>
       </div>
-      <Composer placeholder="Что сделать? Enter — запустить агента" onSend={start} autofocus />
-    </div>
+    </section>
   );
 }

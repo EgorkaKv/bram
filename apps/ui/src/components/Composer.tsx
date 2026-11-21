@@ -1,8 +1,9 @@
-import { createSignal, Show } from "solid-js";
+import { createSignal, type JSX, Show } from "solid-js";
 
 /**
- * Поле ввода сообщения агенту. Enter — отправить, Shift+Enter — новая строка.
- * onSend возвращает промис: пока он не завершён, поле заблокировано.
+ * Поле ввода сообщения агенту (как в Claude Code для VS Code): текст сверху,
+ * внизу полоса настроек (children) и кнопка ↑ / ■.
+ * Enter — отправить, Shift+Enter — новая строка. Пока onSend не завершён, поле заблокировано.
  */
 export function Composer(props: {
   placeholder: string;
@@ -10,6 +11,7 @@ export function Composer(props: {
   busy?: boolean;
   onStop?: () => void;
   autofocus?: boolean;
+  children?: JSX.Element;
 }) {
   const [text, setText] = createSignal("");
   const [sending, setSending] = createSignal(false);
@@ -33,33 +35,33 @@ export function Composer(props: {
   return (
     <div class="composer">
       <Show when={error()}>
-        <div class="composer-error">{error()}</div>
+        <div class="error-text composer-error">{error()}</div>
       </Show>
-      <div class="composer-row">
-        <textarea
-          ref={(el) => props.autofocus && queueMicrotask(() => el.focus())}
-          rows={3}
-          placeholder={props.placeholder}
-          value={text()}
-          disabled={sending()}
-          onInput={(e) => setText(e.currentTarget.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
-              e.preventDefault();
-              void send();
-            }
-          }}
-        />
-        <div class="composer-actions">
-          <Show when={props.busy && props.onStop}>
-            <button class="btn danger" onClick={() => props.onStop?.()} title="Прервать текущий ход агента">
-              Стоп
-            </button>
-          </Show>
-          <button class="btn primary" disabled={sending() || !text().trim()} onClick={() => void send()}>
-            {sending() ? "…" : "Отправить"}
+      <textarea
+        ref={(el) => props.autofocus && queueMicrotask(() => el.focus())}
+        rows={2}
+        placeholder={props.placeholder}
+        value={text()}
+        disabled={sending()}
+        onInput={(e) => setText(e.currentTarget.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+            e.preventDefault();
+            void send();
+          }
+        }}
+      />
+      <div class="composer-bar">
+        {props.children}
+        <span class="grow" />
+        <Show when={props.busy && props.onStop}>
+          <button class="send stop" onClick={() => props.onStop?.()} title="Прервать текущий ход агента">
+            ■
           </button>
-        </div>
+        </Show>
+        <button class="send" disabled={sending() || !text().trim()} onClick={() => void send()} title="Отправить (Enter)">
+          {sending() ? "…" : "↑"}
+        </button>
       </div>
     </div>
   );

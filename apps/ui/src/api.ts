@@ -7,6 +7,7 @@ import type {
   SessionSummary,
   StartSessionRequest,
   StartSessionResponse,
+  WorkingEntry,
 } from "@bram/protocol";
 
 /** Пусто = тот же origin (dev-прокси Vite или UI, отданный самим демоном). */
@@ -67,6 +68,9 @@ export const api = {
   /** {id} — одна запись, {sessionId} — все по сессии, {} — всё. */
   dismissInbox: (target: { id?: string; sessionId?: string } = {}) => post("/api/inbox/dismiss", target),
   answerPermission: (id: string, optionId?: string) => post(`/api/permissions/${enc(id)}`, { optionId }),
+  working: () => request<WorkingEntry[]>("/api/working"),
+  addWorking: (sessionId: string, projectId: string) => post("/api/working/add", { sessionId, projectId }),
+  removeWorking: (sessionId: string) => post("/api/working/remove", { sessionId }),
 };
 
 export function wsUrl(): string {

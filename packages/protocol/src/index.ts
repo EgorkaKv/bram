@@ -157,6 +157,25 @@ export interface InboxItem {
   createdAt: string;
 }
 
+// ── Рабочий набор: сессии, с которыми человек работает сейчас ──────
+
+/**
+ * Сессия в рабочем наборе. Попадает сама, когда Bram её запускает, возобновляет
+ * или отправляет в неё сообщение; уходит только вручную. Суб-сессии сюда не входят —
+ * они видны внутри дирижёра. Остальные сессии проекта — история.
+ */
+export interface WorkingEntry {
+  sessionId: string;
+  projectId: string;
+  addedAt: string;
+}
+
+/** Добавить в набор вручную (например, сессию из истории). */
+export interface WorkingAddRequest {
+  sessionId: string;
+  projectId: string;
+}
+
 // ── Запросы UI → демон ─────────────────────────────────────────────
 
 /** Новая сессия: в существующем проекте (projectId) или в любой папке (cwd). */
@@ -203,6 +222,8 @@ export type ServerEvent =
   | { type: "live-removed"; sessionId: string; reason?: string }
   /** Список «Входящих» целиком: он маленький, проще слать полностью. */
   | { type: "inbox"; items: InboxItem[] }
+  /** Рабочий набор целиком (он маленький). */
+  | { type: "working"; items: WorkingEntry[] }
   | { type: "permission-requested"; request: PermissionRequest }
   | { type: "permission-resolved"; id: string; sessionId: string };
 

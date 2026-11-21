@@ -2,7 +2,11 @@ import type { PermissionRequest } from "@bram/protocol";
 import { createSignal, For, Show } from "solid-js";
 import { api } from "../api.ts";
 
-export function PermissionCard(props: { request: PermissionRequest }) {
+/**
+ * Запрос разрешения. compact — для карточек пульта: заголовок и кнопки, без подробностей.
+ * Кнопки — варианты, которые прислал агент.
+ */
+export function PermissionCard(props: { request: PermissionRequest; compact?: boolean }) {
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string>();
 
@@ -18,25 +22,26 @@ export function PermissionCard(props: { request: PermissionRequest }) {
   };
 
   return (
-    <div class="permission">
-      <div class="permission-head">
-        <span class="permission-label">Агент спрашивает разрешение</span>
+    <div class="perm" classList={{ compact: props.compact }}>
+      <div class="perm-head">
         <Show when={props.request.kind}>
-          <span class="badge">{props.request.kind}</span>
+          <b>{props.request.kind}</b>
         </Show>
+        <span class="perm-title" title={props.request.title}>
+          {props.request.title}
+        </span>
       </div>
-      <div class="permission-title">{props.request.title}</div>
-      <Show when={props.request.input}>
-        <details>
+      <Show when={!props.compact && props.request.input}>
+        <details class="perm-details">
           <summary>Подробности</summary>
-          <pre class="tool-io">{props.request.input}</pre>
+          <pre class="io">{props.request.input}</pre>
         </details>
       </Show>
-      <div class="permission-actions">
+      <div class="perm-actions">
         <For each={props.request.options}>
           {(o) => (
             <button
-              class={`btn ${o.kind.startsWith("allow") ? "primary" : "danger"}`}
+              class={`btn ${o.kind.startsWith("allow") ? (o.kind === "allow_once" ? "primary" : "") : "danger"}`}
               disabled={busy()}
               onClick={() => void answer(o.id)}
             >
@@ -46,7 +51,7 @@ export function PermissionCard(props: { request: PermissionRequest }) {
         </For>
       </div>
       <Show when={error()}>
-        <div class="composer-error">{error()}</div>
+        <div class="error-text">{error()}</div>
       </Show>
     </div>
   );

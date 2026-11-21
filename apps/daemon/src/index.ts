@@ -7,6 +7,7 @@ import {
   type PromptRequest,
   type SetConfigRequest,
   type StartSessionRequest,
+  type WorkingAddRequest,
 } from "@bram/protocol";
 import { launchers } from "./acp/launchers.ts";
 import { SessionManager } from "./acp/session-manager.ts";
@@ -17,6 +18,7 @@ import { LinkStore } from "./orchestration/links.ts";
 import { handleMcp } from "./orchestration/mcp.ts";
 import { ClaudeCodeSource } from "./sources/claude-code/index.ts";
 import { SourceRegistry } from "./sources/registry.ts";
+import { WorkingSet } from "./working/working.ts";
 
 const port = Number(process.env.BRAM_PORT ?? DEFAULT_DAEMON_PORT);
 const daemonId = crypto.randomUUID();
@@ -26,6 +28,7 @@ const MAX_LIMIT = 5_000;
 const registry = new SourceRegistry([new ClaudeCodeSource()]);
 const publish = (event: ServerEvent) => server.publish("events", JSON.stringify(event));
 const inbox = new Inbox(registry, publish);
+const working = new WorkingSet(publish);
 const sessions = new SessionManager(registry, launchers, (event) => {
   conductors.onEvent(event);
   inbox.onEvent(event);
@@ -81,10 +84,34 @@ const server = Bun.serve({
       }),
     },
 
+    // ── Рабочий набор ──
+
+    "/api/working": guarded(async () => Response.json(working.list())),
+
+    "/api/working/add": {
+      POST: guarded(async (req) => {
+        const { sessionId, projectId } = await readJson<WorkingAddRequest>(req);
+        if (!sessionId || !projectId) throw new HttpError(400, "Нужны sessionId и projectId");
+        working.add(sessionId, projectId);
+        return Response.json({ ok: true });
+      }),
+    },
+
+    "/api/working/remove": {
+      POST: guarded(async (req) => {
+        const { sessionId } = await readJson<{ sessionId?: string }>(req);
+        if (!sessionId) throw new HttpError(400, "Нужен sessionId");
+        working.remove(sessionId);
+        return Response.json({ ok: true });
+      }),
+    },
+
     "/api/sessions": {
       POST: guarded(async (req) => {
         const body = await readJson<StartSessionRequest>(req);
-        return Response.json(await sessions.start(body));
+        const started = await sessions.start(body);
+        working.add(started.sessionId, started.projectId);
+        return Response.json(started);
       }),
     },
 
@@ -92,6 +119,9 @@ const server = Bun.serve({
       POST: guarded(async (req) => {
         const { text } = await readJson<PromptRequest>(req);
         await sessions.send(req.params.projectId, req.params.sessionId, text);
+        if (!conductors.roleOf(req.params.sessionId).parentId) {
+          working.add(req.params.sessionId, req.params.projectId);
+        }
         return Response.json({ ok: true }, { status: 202 });
       }),
     },
