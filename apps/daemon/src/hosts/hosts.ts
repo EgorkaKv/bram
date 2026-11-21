@@ -191,6 +191,35 @@ export class RemoteHosts {
     });
   }
 
+  /** Запрос самого демона ПК к демону хоста (перенос сессии и т.п.). */
+  async call<T>(hostId: string, path: string, body?: unknown): Promise<T> {
+    const remote = this.online(hostId);
+    const res = await fetch(`http://127.0.0.1:${remote.localPort}${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers: body === undefined ? undefined : { "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }).catch(() => {
+      throw new HttpError(502, `Хост ${remote.cfg.name} не отвечает`);
+    });
+    const text = await res.text();
+    if (!res.ok) {
+      let message = text;
+      try {
+        message = (JSON.parse(text) as { error?: string }).error ?? text;
+      } catch {
+        // не JSON
+      }
+      throw new HttpError(res.status, `${remote.cfg.name}: ${message}`);
+    }
+    return JSON.parse(text) as T;
+  }
+
+  /** ssh-алиас и имя хоста (для git push прямо на хост). */
+  target(hostId: string): { ssh: string; name: string } {
+    const remote = this.online(hostId);
+    return { ssh: remote.cfg.ssh, name: remote.cfg.name };
+  }
+
   /** Адрес WebSocket удалённого демона через туннель; null — хост недоступен. */
   wsTarget(hostId: string): string | null {
     const remote = this.remotes.find((r) => r.hostId === hostId && r.status === "online");

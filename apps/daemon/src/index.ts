@@ -3,6 +3,8 @@ import {
   DEFAULT_DAEMON_PORT,
   HEARTBEAT_MS,
   type FolderInfo,
+  type HandoffApplyRequest,
+  type HandoffRequest,
   type ServerEvent,
   type PermissionAnswer,
   type PromptRequest,
@@ -13,6 +15,8 @@ import {
 import { launchers } from "./acp/launchers.ts";
 import { SessionManager } from "./acp/session-manager.ts";
 import { folderName, gitFolders } from "./hosts/folders.ts";
+import { handoff, HandoffLinks } from "./hosts/handoff.ts";
+import { applyHandoff, listRepos } from "./hosts/handoff-target.ts";
 import { RemoteHosts } from "./hosts/hosts.ts";
 import { loadIdentity } from "./hosts/identity.ts";
 import { HttpError, isTrustedRequest, readJson } from "./http.ts";
@@ -42,6 +46,7 @@ const sessions = new SessionManager(registry, launchers, (event) => {
 const conductors = new Conductors(new LinkStore(), sessions, registry, `http://127.0.0.1:${port}/mcp`);
 sessions.setHooks(conductors);
 const hosts = new RemoteHosts(publish);
+const handoffLinks = new HandoffLinks();
 
 /** WebSocket: свой поток событий или труба к демону удалённого хоста. */
 interface WsData {
@@ -62,6 +67,28 @@ const server = Bun.serve({
     "/api/host": guarded(async () => Response.json(identity)),
 
     "/api/hosts": guarded(async () => Response.json(hosts.list())),
+
+    // ── Перенос сессии на другой хост (docs/design/hosts.md) ──
+
+    "/api/handoff": {
+      POST: guarded(async (req) => {
+        const body = await readJson<HandoffRequest>(req);
+        const res = await handoff(body, { registry, sessions, hosts, links: handoffLinks });
+        working.remove(body.sessionId);
+        return Response.json(res);
+      }),
+    },
+
+    "/api/handoffs": guarded(async () => Response.json(handoffLinks.list())),
+
+    // Принимающая сторона: репозитории с origin и применение присланного снимка.
+    "/api/repos": guarded(async () =>
+      Response.json(await listRepos((await registry.listProjects()).map((p) => p.cwd))),
+    ),
+
+    "/api/handoff/apply": {
+      POST: guarded(async (req) => Response.json(await applyHandoff(await readJson<HandoffApplyRequest>(req)))),
+    },
 
     // Git-папки, где ещё не было сессий: чтобы начать первую (на свежей VM — все).
     "/api/folders": guarded(async () => {

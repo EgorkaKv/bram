@@ -1,6 +1,9 @@
 import type {
   ChildSession,
   FolderInfo,
+  HandoffLink,
+  HandoffRequest,
+  HandoffResponse,
   HostInfo,
   InboxItem,
   LiveState,
@@ -148,6 +151,14 @@ export const api = {
     return post(hostId, "/api/working/add", { sessionId, projectId: id });
   },
   removeWorking: (sessionId: string) => post(hostOfId(sessionId), "/api/working/remove", { sessionId }),
+  /** Перенести локальную сессию на хост: код + контекст + новая сессия там. */
+  handoff: async (req: HandoffRequest) => {
+    const res = await post<HandoffResponse>(null, "/api/handoff", req);
+    return tagged(res.hostId, res, res.sessionId);
+  },
+  /** Связи «сессия ПК → сессия хоста» (хранит локальный демон). */
+  handoffs: async () =>
+    (await request<HandoffLink[]>(null, "/api/handoffs")).map((l) => tagged(l.hostId, l, l.sessionId)),
   /** Удалённые хосты (знает только локальный демон). */
   hosts: () => request<HostInfo[]>(null, "/api/hosts"),
 };

@@ -11,6 +11,7 @@ import { ago, isActive } from "../time.ts";
 import { projectName, sessionTitle } from "../titles.ts";
 import { take, useChildren } from "../workspace.ts";
 import { Composer } from "./Composer.tsx";
+import { canHandoff, handoffOf, HandoffPanel } from "./Handoff.tsx";
 import { ConfigBar } from "./ConfigBar.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { PermissionCard } from "./PermissionCard.tsx";
@@ -116,6 +117,8 @@ export function SessionView(props: {
   const fromHistory = () => !isWorking(props.sessionId) && !parentId();
   const [taking, setTaking] = createSignal(false);
   const offline = () => isOffline(props.projectId);
+  const [handoffOpen, setHandoffOpen] = createSignal(false);
+  const movedTo = () => handoffOf(props.sessionId);
   // Хост снова на связи — перечитать ленту (пока его не было, она могла вырасти).
   createEffect(on(offline, (now, before) => before && !now && void refetch(), { defer: true }));
 
@@ -150,6 +153,15 @@ export function SessionView(props: {
           </div>
         </div>
         <div class="chat-actions">
+          <Show when={summary() && hostOfProject(props.projectId) === null && canHandoff()}>
+            <button
+              class="btn small"
+              onClick={() => setHandoffOpen(!handoffOpen())}
+              title="Продолжить эту сессию на удалённом хосте: код + контекст + новая сессия там"
+            >
+              → VM
+            </button>
+          </Show>
           <Show when={summary() && !isConductor() && !session()}>
             <button
               class="btn small"
@@ -167,6 +179,25 @@ export function SessionView(props: {
           </Show>
         </div>
       </header>
+
+      <Show when={handoffOpen()}>
+        <HandoffPanel
+          projectId={props.projectId}
+          sessionId={props.sessionId}
+          onOpen={props.onOpen}
+          onClose={() => setHandoffOpen(false)}
+        />
+      </Show>
+      <Show when={movedTo()}>
+        {(l) => (
+          <div class="notice">
+            Сессия перенесена на {hostName(l().hostId)} ({ago(l().at)}).{" "}
+            <button class="link" onClick={(e) => props.onOpen({ projectId: l().projectId, sessionId: l().sessionId }, e)}>
+              Открыть продолжение
+            </button>
+          </div>
+        )}
+      </Show>
 
       <Show when={isConductor()}>
         <ChildrenStrip sessionId={props.sessionId} projectId={props.projectId} onOpen={props.onOpen} />

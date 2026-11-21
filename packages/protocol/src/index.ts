@@ -216,6 +216,58 @@ export interface FolderInfo {
   projectId: string;
 }
 
+// ── Перенос сессии на другой хост (docs/design/hosts.md) ───────────
+
+/** Запрос UI → демон ПК: перенести локальную сессию на удалённый хост. */
+export interface HandoffRequest {
+  projectId: string;
+  sessionId: string;
+  hostId: string;
+  /** Папка на хосте; по умолчанию — репозиторий с тем же origin. */
+  targetCwd?: string;
+  /** Приписка человека к промпту новой сессии («дальше сделай X»). */
+  note?: string;
+  /** Настройки новой сессии, например { mode: "bypassPermissions" }. */
+  config?: Record<string, string>;
+}
+
+export interface HandoffResponse {
+  hostId: string;
+  sessionId: string;
+  projectId: string;
+  cwd: string;
+  /** Код перенесён (папка — git-репозиторий); иначе только контекст. */
+  codeMoved: boolean;
+}
+
+/** Связь «сессия ПК → сессия на хосте»: хранит демон ПК (~/.bram/handoffs.json). */
+export interface HandoffLink {
+  fromSessionId: string;
+  hostId: string;
+  sessionId: string;
+  projectId: string;
+  at: string;
+}
+
+/** Демон ПК → демон хоста: git-репозитории с origin (GET /api/repos). */
+export interface RepoInfo {
+  cwd: string;
+  origin?: string;
+  /** origin без протокола, пользователя и .git — для сравнения. */
+  key?: string;
+}
+
+/** Демон ПК → демон хоста: разложить присланный снимок и сохранить транскрипт. */
+export interface HandoffApplyRequest {
+  id: string;
+  code?: { cwd: string; ref: string; head: string; branch: string | null };
+  transcript: string;
+}
+
+export interface HandoffApplyResponse {
+  transcriptPath: string;
+}
+
 // ── Запросы UI → демон ─────────────────────────────────────────────
 
 /** Новая сессия: в существующем проекте (projectId) или в любой папке (cwd). */
