@@ -1,7 +1,8 @@
 import type { FolderInfo, ProjectSummary, SessionSummary } from "@bram/protocol";
-import { createMemo, createResource, createSignal } from "solid-js";
+import { createEffect, createMemo, createResource, createRoot, createSignal } from "solid-js";
 import { api } from "./api.ts";
 import { debounce, live, onLiveEvent, permissionsFor } from "./live.ts";
+import { byActivity, compareRank, rankOf, reportActivity, stableOrder } from "./order.ts";
 import { reconciled } from "./reconciled.ts";
 import { rememberSessionTitles, setProjectName } from "./titles.ts";
 
@@ -23,13 +24,17 @@ export function showProject(projectId: string): void {
   if (!extra().includes(projectId)) saveExtra([...extra(), projectId]);
 }
 
-/** Проекты с рабочими сессиями (в порядке появления) + показанные вручную. */
-export function workingProjects(): string[] {
-  const ids: string[] = [];
-  for (const w of live.working) if (!ids.includes(w.projectId)) ids.push(w.projectId);
-  for (const p of extra()) if (!ids.includes(p)) ids.push(p);
-  return ids;
-}
+/** Проекты с рабочими сессиями + показанные вручную, по последней активности (order.ts). */
+const projectOrder = createRoot(() =>
+  stableOrder(() => {
+    const ids: string[] = [];
+    for (const w of live.working) if (!ids.includes(w.projectId)) ids.push(w.projectId);
+    for (const p of extra()) if (!ids.includes(p)) ids.push(p);
+    return byActivity(ids);
+  }, (id) => id),
+);
+
+export const workingProjects = (): string[] => projectOrder();
 
 export const workingIn = (projectId: string) => live.working.filter((w) => w.projectId === projectId);
 
@@ -77,15 +82,29 @@ export function useProjectSessions(projectId: () => string) {
   });
 
   const byId = createMemo(() => new Map((sessions.latest ?? []).map((s) => [s.id, s])));
-  /** Рабочие сессии проекта: из набора, со сводкой, если лог уже есть. */
-  const working = createMemo(() =>
-    workingIn(projectId()).map((w) => ({ entry: w, summary: byId().get(w.sessionId) as SessionSummary | undefined })),
+  const summaryOf = (sessionId: string): SessionSummary | undefined => byId().get(sessionId);
+  /**
+   * Рабочие сессии проекта в порядке order.ts. Элементы — записи store `live.working`
+   * (ссылки стабильны), поэтому For при пересортировке переставляет DOM, а не пересоздаёт.
+   */
+  const ranked = createMemo(() =>
+    workingIn(projectId())
+      .map((w) => ({ w, rank: rankOf(w.sessionId, summaryOf(w.sessionId)?.updatedAt, w.addedAt) }))
+      .sort((a, b) => compareRank(a.rank, b.rank)),
+  );
+  // eslint-disable-next-line solid/reactivity -- stableOrder вызывает функцию внутри createMemo
+  const working = stableOrder(() => ranked().map((x) => x.w), (w) => w.sessionId);
+  createEffect(() =>
+    reportActivity(
+      projectId(),
+      ranked().reduce<string | undefined>((m, x) => (!m || x.rank.key > m ? x.rank.key : m), undefined),
+    ),
   );
   /** История: не в наборе и не суб-сессии (те видны в своём дирижёре). */
   const history = createMemo(() =>
     (sessions.latest ?? []).filter((s) => !s.parentId && !live.working.some((w) => w.sessionId === s.id)),
   );
-  return { sessions, byId, working, history, error: () => sessions.error as unknown };
+  return { sessions, byId, summaryOf, working, history, error: () => sessions.error as unknown };
 }
 
 /**

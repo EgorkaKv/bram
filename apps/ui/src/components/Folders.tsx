@@ -1,8 +1,9 @@
 import type { SessionSummary, WorkingEntry } from "@bram/protocol";
-import { createMemo, createSignal, For, type JSX, Show } from "solid-js";
+import { createSignal, For, type JSX, Show } from "solid-js";
 import { createStore } from "solid-js/store";
 import type { OpenFn } from "../App.tsx";
 import { connected, live } from "../live.ts";
+import { holdOrderOnHover } from "../order.ts";
 import { ATTENTION, isUrgent, stateOf, type UiState } from "../state.ts";
 import { ago } from "../time.ts";
 import { projectName, sessionTitle } from "../titles.ts";
@@ -95,7 +96,7 @@ export function Folders(props: { openIds: string[]; onOpen: OpenFn; onHome: () =
             «
           </button>
         </div>
-        <div class="folders">
+        <div class="folders" ref={holdOrderOnHover}>
           <For each={workingProjects()}>
             {(pid) => (
               <Folder
@@ -129,7 +130,7 @@ function Folder(props: {
   openIds: string[];
   onOpen: OpenFn;
 }) {
-  const { working, history } = useProjectSessions(() => props.projectId);
+  const { working, summaryOf, history } = useProjectSessions(() => props.projectId);
   const [showAll, setShowAll] = createSignal(false);
   const hkey = () => `h:${props.projectId}`;
   const historyOpen = () => props.expanded[hkey()] ?? !working().length;
@@ -147,14 +148,6 @@ function Folder(props: {
     if (!props.open) props.onToggle();
     props.onExpand(fkey(), !filesOpen());
   };
-
-  const sorted = createMemo(() =>
-    [...working()].sort(
-      (a, b) =>
-        ATTENTION[stateOf(a.entry.sessionId, a.summary?.updatedAt)] -
-        ATTENTION[stateOf(b.entry.sessionId, b.summary?.updatedAt)],
-    ),
-  );
 
   return (
     <div class="folder">
@@ -195,13 +188,13 @@ function Folder(props: {
         />
       </Show>
       <Show when={props.open}>
-        <For each={sorted()}>
-          {(w) => (
+        <For each={working()}>
+          {(entry) => (
             <WorkingTree
-              entry={w.entry}
-              summary={w.summary}
-              expanded={!!props.expanded[`x:${w.entry.sessionId}`]}
-              onExpand={(v) => props.onExpand(`x:${w.entry.sessionId}`, v)}
+              entry={entry}
+              summary={summaryOf(entry.sessionId)}
+              expanded={!!props.expanded[`x:${entry.sessionId}`]}
+              onExpand={(v) => props.onExpand(`x:${entry.sessionId}`, v)}
               openIds={props.openIds}
               onOpen={props.onOpen}
             />

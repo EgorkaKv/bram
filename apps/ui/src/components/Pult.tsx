@@ -4,7 +4,8 @@ import { api } from "../api.ts";
 import type { OpenFn } from "../App.tsx";
 import { connected, live } from "../live.ts";
 import { requestWebPermission, webPermission } from "../notify.ts";
-import { ATTENTION, stateLine, stateOf } from "../state.ts";
+import { holdOrderOnHover } from "../order.ts";
+import { stateLine, stateOf } from "../state.ts";
 import { ago } from "../time.ts";
 import { loadSessionTitles, projectName, sessionTitle } from "../titles.ts";
 import { drop, hideProject, isConductor, take, useChildren, useProjectSessions, workingProjects } from "../workspace.ts";
@@ -79,7 +80,7 @@ export function Pult(props: { onOpen: OpenFn }) {
         </Show>
       </section>
 
-      <div class="cols">
+      <div class="cols" ref={holdOrderOnHover}>
         <For each={workingProjects()}>{(pid) => <Column projectId={pid} onOpen={props.onOpen} />}</For>
         <AddColumn onOpen={props.onOpen} />
       </div>
@@ -151,7 +152,7 @@ function InboxNeed(props: { item: InboxItem; onOpen: OpenFn }) {
 // ── Колонка проекта ────────────────────────────────────────────────
 
 function Column(props: { projectId: string; onOpen: OpenFn }) {
-  const { working, history, error } = useProjectSessions(() => props.projectId);
+  const { working, summaryOf, history, error } = useProjectSessions(() => props.projectId);
   const [composing, setComposing] = createSignal(false);
   const [text, setText] = createSignal("");
   const [startError, setStartError] = createSignal<string>();
@@ -160,14 +161,6 @@ function Column(props: { projectId: string; onOpen: OpenFn }) {
   const [historyToggled, setHistoryToggled] = createSignal<boolean>();
   const historyOpen = () => historyToggled() ?? !working().length;
 
-  const sorted = createMemo(() =>
-    [...working()].sort(
-      (a, b) =>
-        ATTENTION[stateOf(a.entry.sessionId, a.summary?.updatedAt)] -
-          ATTENTION[stateOf(b.entry.sessionId, b.summary?.updatedAt)] ||
-        (b.summary?.updatedAt ?? b.entry.addedAt).localeCompare(a.summary?.updatedAt ?? a.entry.addedAt),
-    ),
-  );
   const shownHistory = () => (showAll() ? history() : history().slice(0, HISTORY_PREVIEW));
 
   const start = async () => {
@@ -236,8 +229,8 @@ function Column(props: { projectId: string; onOpen: OpenFn }) {
         <Show when={error()}>
           <div class="error-text">Не удалось загрузить сессии проекта</div>
         </Show>
-        <For each={sorted()}>
-          {(w) => <Card entry={w.entry} summary={w.summary} onOpen={props.onOpen} />}
+        <For each={working()}>
+          {(entry) => <Card entry={entry} summary={summaryOf(entry.sessionId)} onOpen={props.onOpen} />}
         </For>
         <Show when={history().length && historyOpen()}>
           <div class="col-history">
