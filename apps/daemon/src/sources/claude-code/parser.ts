@@ -1,10 +1,13 @@
 import type { AgentTaskStatus, SessionItem, SessionUsage } from "@bram/protocol";
 
 type ToolItem = Extract<SessionItem, { kind: "tool" }>;
+type SystemItem = Extract<SessionItem, { kind: "system" }>;
 
 const MAX_INPUT = 4_000;
 const MAX_OUTPUT = 8_000;
 const MAX_SUMMARY = 200;
+const MAX_SUMMARY_DETAILS = 40_000;
+const MAX_HOOK_ERROR = 200;
 
 /**
  * Субагент или фоновая shell-команда, как их видно из лога сессии: вызов
@@ -56,6 +59,13 @@ export class ClaudeSessionParser {
   private cacheTtlSec?: number;
   /** Окно контекста по выводу `/context`, по моделям. */
   private readonly reportedWindows = new Map<string, number>();
+  /**
+   * Последняя граница сжатия, пока за ней идут записи той же пачки: сводка,
+   * вызов `/compact` и его вывод (в логе они пишутся после границы).
+   */
+  private compact?: { item: SystemItem; command?: boolean };
+  /** Имя локальной команды, чей вывод ещё не пришёл. */
+  private lastCommand?: string;
 
   /**
    * sidechain: разбирать записи с isSidechain — так пишутся логи субагентов
@@ -116,7 +126,14 @@ export class ClaudeSessionParser {
         return this.onAssistant(entry);
       case "system":
         if (entry.subtype === "compact_boundary") {
-          this.push({ kind: "system", id: this.id(entry), ts: str(entry.timestamp), text: "Контекст сжат" });
+          const item: SystemItem = {
+            kind: "system",
+            id: this.id(entry),
+            ts: str(entry.timestamp),
+            text: compactText(entry.compactMetadata),
+          };
+          this.push(item);
+          this.compact = { item };
         } else if (entry.subtype === "local_command" && !this.skipSide(entry)) {
           this.onLocalCommand(entry, str(entry.content) ?? "");
         }
@@ -135,13 +152,29 @@ export class ClaudeSessionParser {
     const name = tagText(raw, "command-name")?.trim();
     if (name) {
       const args = tagText(raw, "command-args")?.trim();
-      this.push({ kind: "user", id: this.id(entry), ts, text: args ? `${name} ${args}` : name });
+      const item: SessionItem = { kind: "user", id: this.id(entry), ts, text: args ? `${name} ${args}` : name };
+      const c = this.compact;
+      if (name === "/compact" && c && !c.command) {
+        // Claude Code пишет вызов /compact в лог уже после границы сжатия и сводки
+        // (время у записи — момент отправки): ставим его перед строкой «Контекст сжат».
+        c.command = true;
+        const at = this.items.lastIndexOf(c.item);
+        this.items.splice(at === -1 ? this.items.length : at, 0, item);
+      } else {
+        this.push(item);
+      }
+      this.lastCommand = name;
       return true;
     }
     const stdout = tagText(raw, "local-command-stdout");
     const stderr = tagText(raw, "local-command-stderr");
     if (stdout === undefined && stderr === undefined) return false;
-    const out = stripAnsi([stdout, stderr].filter(Boolean).join("\n")).trim();
+    let out = stripHookReports(stripAnsi([stdout, stderr].filter(Boolean).join("\n"))).trim();
+    if (this.lastCommand === "/compact" || entry.repeatsCompactSummary) {
+      // «Compacted» дублирует строку «Контекст сжат» от границы сжатия.
+      out = out.replace(/^Compacted\b/, "").trim();
+    }
+    this.lastCommand = undefined;
     this.noteContextReport(out);
     if (out) {
       // Многострочный вывод (таблица /context) — markdown как ответ агента,
@@ -178,7 +211,12 @@ export class ClaudeSessionParser {
     const text = cleanUserText(texts.join("\n"));
     if (!text) return;
     if (entry.isCompactSummary) {
-      this.push({ kind: "system", id: this.id(entry), ts, text: "Сводка контекста после сжатия" });
+      // Сводка — то, что модель видит вместо сжатой истории; человек её не писал.
+      // Прячем под раскрываемую строку «Контекст сжат».
+      const details = truncate(compactSummaryText(text), MAX_SUMMARY_DETAILS);
+      const c = this.compact;
+      if (c && c.item.details === undefined) c.item.details = details;
+      else this.push({ kind: "system", id: this.id(entry), ts, text: "Сводка контекста после сжатия", details });
       return;
     }
     this.firstPrompt ??= text;
@@ -356,6 +394,9 @@ export class ClaudeSessionParser {
 
   private push(item: SessionItem): void {
     this.items.push(item);
+    // Любой новый элемент ленты закрывает пачку записей /compact и вызов локальной команды.
+    this.compact = undefined;
+    this.lastCommand = undefined;
   }
 
   private id(entry: Record<string, unknown>): string {
@@ -449,6 +490,54 @@ function tagText(text: string, tag: string): string | undefined {
   if (start === -1) return undefined;
   const end = text.indexOf(`</${tag}>`, start + open.length);
   return end === -1 ? undefined : text.slice(start + open.length, end);
+}
+
+/**
+ * Строка «Контекст сжат» по compactMetadata границы:
+ * `{ trigger: "manual" | "auto", preTokens, postTokens? }`.
+ */
+function compactText(meta: unknown): string {
+  const m = (meta && typeof meta === "object" ? meta : {}) as Record<string, unknown>;
+  const how = m.trigger === "manual" ? " вручную" : m.trigger === "auto" ? " автоматически" : "";
+  const pre = num(m.preTokens);
+  const post = num(m.postTokens);
+  const size = pre ? (post ? `: ${tokens(pre)} → ${tokens(post)} токенов` : `: было ${tokens(pre)} токенов`) : "";
+  return `Контекст сжат${how}${size}`;
+}
+
+function tokens(n: number): string {
+  if (n < 1000) return String(n);
+  return n < 10_000 ? `${(n / 1000).toFixed(1)}k` : `${Math.round(n / 1000)}k`;
+}
+
+/**
+ * Сводка после сжатия без обвязки для модели: вступление «This session is being
+ * continued…» до `Summary:` и хвостовые инструкции (где лежит лог, «продолжай»).
+ */
+function compactSummaryText(text: string): string {
+  let s = text;
+  const start = /^Summary:\s*$/m.exec(s);
+  if (start) s = s.slice(start.index + start[0].length);
+  for (const tail of ["\nIf you need specific details from before compaction", "\nContinue the conversation from where"]) {
+    const at = s.indexOf(tail);
+    if (at !== -1) s = s.slice(0, at);
+  }
+  return s.trim() || text;
+}
+
+/**
+ * Отчёты хуков в выводе локальных команд: «PostCompact [команда] completed
+ * successfully: {}» убираем, прочие («… failed …») сокращаем до имени хука и сути.
+ * Отчёт может стоять в середине строки («Compacted PostCompact […] …»).
+ */
+function stripHookReports(out: string): string {
+  return out.replace(/([A-Z][A-Za-z]*(?::[\w-]+)?) \[[^\]\n]*\] ([^\n]*)\n?/g, (whole: string, hook: string, rest: string) => {
+    if (rest.startsWith("completed successfully")) return "";
+    // Не отчёт хука, а просто текст со скобками («Opus [1m] …»): не трогаем.
+    if (!/^(failed|blocking|timed out|cancelled)|error/i.test(rest)) return whole;
+    const msg = rest.length > MAX_HOOK_ERROR ? `${rest.slice(0, MAX_HOOK_ERROR)}…` : rest;
+    return `\nХук ${hook}: ${msg}\n`;
+  });
 }
 
 function stripAnsi(s: string): string {

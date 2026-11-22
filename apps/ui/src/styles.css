@@ -1096,6 +1096,16 @@ button:disabled {
   font-style: italic;
   white-space: pre-wrap;
 }
+details.msg-system > summary {
+  cursor: pointer;
+}
+.msg-system-details {
+  margin-top: 6px;
+  padding: 4px 12px;
+  border-left: 2px solid var(--border);
+  font-style: normal;
+  white-space: normal;
+}
 
 .markdown > :first-child {
   margin-top: 0;

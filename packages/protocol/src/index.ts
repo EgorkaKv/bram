@@ -50,7 +50,14 @@ export type SessionItem =
       output?: string;
       isError?: boolean;
     }
-  | { kind: "system"; id: string; ts?: string; text: string };
+  | {
+      kind: "system";
+      id: string;
+      ts?: string;
+      text: string;
+      /** Подробности под раскрываемой строкой (например, сводка после сжатия контекста). */
+      details?: string;
+    };
 
 export interface SessionDetail {
   summary: SessionSummary;

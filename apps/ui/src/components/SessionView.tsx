@@ -413,7 +413,18 @@ export function FeedItem(props: { item: SessionItem }) {
         }}
       </Match>
       <Match when={props.item.kind === "system" && props.item}>
-        {(item) => <div class="msg-system">{item().text}</div>}
+        {(item) => (
+          <Show when={item().details} fallback={<div class="msg-system">{item().text}</div>}>
+            {(details) => (
+              <details class="msg-system">
+                <summary>{item().text}</summary>
+                <div class="msg-system-details">
+                  <Markdown text={details()} />
+                </div>
+              </details>
+            )}
+          </Show>
+        )}
       </Match>
     </Switch>
   );
