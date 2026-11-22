@@ -60,3 +60,36 @@
   Visual Studio 18 BuildTools + Windows SDK 10.0.26100, WebView2 есть.
 - Первая сборка Tauri ~11 мин, дальше быстро. Окно: ~20 МБ + WebView2 ~310 МБ.
 - В PowerShell вывод bun в stderr выглядит как ошибка — для проверок удобнее Bash.
+
+## Проверено 2026-11-22 (Claude Code 2.1.329, адаптер 0.108.1)
+
+**Локальные команды в логе.** Вызов — запись `user` с `<command-name>/x</command-name>`
+и `<command-args>`, вывод — запись `type:"system", subtype:"local_command"` с
+`<local-command-stdout|stderr>`. `/context` пишет markdown-таблицу
+(`**Tokens:** 29.7k / 1m`).
+
+**Usage в логе.** У assistant-записей `message.usage`: `input_tokens`,
+`cache_read_input_tokens`, `cache_creation_input_tokens`, `output_tokens`,
+`cache_creation.{ephemeral_1h_input_tokens, ephemeral_5m_input_tokens}` — по ним TTL
+кеша (Opus 5.5 — 1 ч, встречался и 5 мин). Один ответ API разбит на несколько записей
+с одинаковым usage. Контекст = input + cache_read + cache_creation последнего ответа.
+
+**Лимиты подписки.** `/usage` в адаптере → `query.usage_EXPERIMENTAL_…()` = control
+request `get_usage` SDK: 5 ч, неделя, неделя по моделям, extra usage (% и время сброса).
+Можно вызвать из пустого headless `query()` без сообщений — модель не вызывается.
+
+**Субагенты.** `<session>/subagents/agent-<agentId>.jsonl` + `agent-<agentId>.meta.json`
+(`agentType`, `description`, `toolUseId`, `model`, `spawnDepth`, `finished`). Строки —
+`isSidechain: true`, `agentId`. В родителе — tool_use `Agent`; его результат
+`toolUseResult`: фоновый — `status:"async_launched"`, `agentId`; синхронный —
+`status:"completed"`, `totalDurationMs`, `totalTokens`. Конец фоновой задачи —
+`<task-notification>` (`task-id`, `tool-use-id`, `status`, `summary`, `<usage>`).
+Фоновый Bash — `toolUseResult.backgroundTaskId`, вывод в `…/tasks/<id>.output`.
+
+**Остановка отдельного субагента/задачи через ACP** — только для клиентов с
+расширениями: `_session/async_task/stop` (AIR `asyncTasks`, не для агентов) или
+`session/cancel` дочерней сессии (RFD `subagents`). Оба меняют маршрутизацию
+обновлений — пока не включаем.
+
+**Закрытие сессии.** `sessionCapabilities.close` → `session/close` завершает процесс
+`claude.exe` сессии (~200–260 МБ); следующий prompt — через `session/resume`.

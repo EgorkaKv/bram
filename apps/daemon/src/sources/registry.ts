@@ -26,6 +26,22 @@ export class SourceRegistry {
     return null;
   }
 
+  async listAgents(projectId: string, sessionId: string) {
+    for (const source of this.sources) {
+      const agents = await source.listAgents?.(projectId, sessionId);
+      if (agents) return agents;
+    }
+    return null;
+  }
+
+  async readAgent(projectId: string, sessionId: string, agentId: string, opts: { limit: number }) {
+    for (const source of this.sources) {
+      const detail = await source.readAgent?.(projectId, sessionId, agentId, opts);
+      if (detail) return detail;
+    }
+    return null;
+  }
+
   source(agent: AgentKind): AgentSource | undefined {
     return this.sources.find((s) => s.agent === agent);
   }

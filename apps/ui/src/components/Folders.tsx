@@ -7,9 +7,13 @@ import { ATTENTION, isUrgent, stateOf, type UiState } from "../state.ts";
 import { ago } from "../time.ts";
 import { projectName, sessionTitle } from "../titles.ts";
 import { drop, hideProject, isConductor, take, useChildren, useProjectSessions, workingProjects } from "../workspace.ts";
+import { GitButton } from "./GitButton.tsx";
+import { FilesButton } from "./FilesButton.tsx";
 import { HistoryButton } from "./HistoryButton.tsx";
 import { HostBadges } from "./HostBadges.tsx";
+import { OpenFile } from "./OpenFile.tsx";
 import { ProjectChoices } from "./ProjectChoices.tsx";
+import { ProjectFiles } from "./ProjectFiles.tsx";
 import { StatusDot } from "./StatusDot.tsx";
 import { UnloadButton } from "./UnloadButton.tsx";
 
@@ -107,6 +111,7 @@ export function Folders(props: { openIds: string[]; onOpen: OpenFn; onHome: () =
             )}
           </For>
           <AddProject onOpen={props.onOpen} />
+          <OpenFile onOpenFile={(file, e) => props.onOpen({ projectId: "", sessionId: null, file }, e)} />
         </div>
       </aside>
     </Show>
@@ -118,7 +123,7 @@ function Folder(props: {
   open: boolean;
   onToggle: () => void;
   urgent?: UiState;
-  /** Общий словарь раскрытого: `x:<id>` — дирижёр, `h:<pid>` — история. */
+  /** Общий словарь раскрытого: `x:<id>` — дирижёр, `h:<pid>` — история, `f:<pid>` — файлы. */
   expanded: Record<string, boolean>;
   onExpand: (key: string, value: boolean) => void;
   openIds: string[];
@@ -134,6 +139,13 @@ function Folder(props: {
       props.onToggle();
       props.onExpand(hkey(), true);
     } else props.onExpand(hkey(), !historyOpen());
+  };
+
+  const fkey = () => `f:${props.projectId}`;
+  const filesOpen = () => props.open && !!props.expanded[fkey()];
+  const toggleFiles = () => {
+    if (!props.open) props.onToggle();
+    props.onExpand(fkey(), !filesOpen());
   };
 
   const sorted = createMemo(() =>
@@ -156,6 +168,8 @@ function Folder(props: {
           <span class="group-name">{projectName(props.projectId)}</span>
         </button>
         <Show when={!props.open && props.urgent}>{(st) => <StatusDot state={st()} />}</Show>
+        <GitButton projectId={props.projectId} />
+        <FilesButton open={filesOpen()} onToggle={toggleFiles} />
         <Show when={history().length}>
           <HistoryButton open={props.open && historyOpen()} count={history().length} onToggle={toggleHistory} />
         </Show>
@@ -174,6 +188,12 @@ function Folder(props: {
           ✕
         </button>
       </div>
+      <Show when={filesOpen()}>
+        <ProjectFiles
+          projectId={props.projectId}
+          onOpenFile={(file, e) => props.onOpen({ projectId: props.projectId, sessionId: null, file }, e)}
+        />
+      </Show>
       <Show when={props.open}>
         <For each={sorted()}>
           {(w) => (
@@ -279,7 +299,7 @@ function WorkingTree(props: {
             <UnloadButton sessionId={id()} class="fold hover-only" />
             <span
               class="fold hover-only"
-              title="Убрать из рабочего набора (останется в истории)"
+              title="В историю: убрать из рабочего набора и выгрузить из памяти"
               onClick={(e) => {
                 e.stopPropagation();
                 void drop(id());

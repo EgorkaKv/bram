@@ -2,7 +2,11 @@ import { MAX_PROMPT_IMAGE_BASE64, MAX_PROMPT_IMAGES, PROMPT_IMAGE_TYPES, type Pr
 import { createEffect, createSignal, For, type JSX, on, onCleanup, onMount, Show } from "solid-js";
 import { clearDraft, type DraftImage, loadDraft, saveDraft } from "../drafts.ts";
 
-/** Поле растёт вверх с текстом до этой доли высоты чата, дальше прокручивается внутри. */
+/**
+ * Поле растёт вверх с текстом до ~8 строк (оптимум автора, docs/competitors/field-height.png),
+ * но не выше половины чата; дальше прокручивается внутри.
+ */
+const MAX_HEIGHT_PX = 240;
 const MAX_HEIGHT_SHARE = 0.5;
 
 /**
@@ -48,7 +52,7 @@ export function Composer(props: {
     const el = textarea;
     if (!el) return;
     const chat = el.closest(".chat");
-    const cap = chat ? chat.clientHeight * MAX_HEIGHT_SHARE : window.innerHeight * MAX_HEIGHT_SHARE;
+    const cap = Math.min(MAX_HEIGHT_PX, (chat?.clientHeight ?? window.innerHeight) * MAX_HEIGHT_SHARE);
     el.style.height = "auto";
     const full = el.scrollHeight;
     el.style.height = `${Math.min(full, cap)}px`;

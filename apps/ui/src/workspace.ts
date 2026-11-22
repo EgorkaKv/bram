@@ -39,8 +39,12 @@ export function take(sessionId: string, projectId: string): Promise<unknown> {
 }
 
 /** Убрать из рабочего набора — только вручную. */
+/**
+ * Убрать из рабочего набора (в историю). Простаивающую сессию заодно выгрузить из памяти
+ * (решение автора 2026-11-22); работающую и ждущую решения не трогаем — прервётся.
+ */
 export function drop(sessionId: string): Promise<unknown> {
-  return api.removeWorking(sessionId);
+  return Promise.all([api.removeWorking(sessionId), canUnload(sessionId) ? unload(sessionId) : undefined]);
 }
 
 /** Убрать проект: все его сессии из набора и сам проект из показанных вручную. */

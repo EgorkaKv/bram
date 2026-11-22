@@ -3,7 +3,11 @@ import {
   DEFAULT_DAEMON_PORT,
   HEARTBEAT_MS,
   type AddFolderRequest,
+  type FileWriteRequest,
   type FolderInfo,
+  type GitCommitRequest,
+  type GitPathsRequest,
+  type GitPushRequest,
   type HandoffApplyRequest,
   type HandoffRequest,
   type ServerEvent,
@@ -14,10 +18,12 @@ import {
   type WorkingAddRequest,
 } from "@bram/protocol";
 import { launchers } from "./acp/launchers.ts";
+import { existingFiles, listDir, readText, writeText } from "./files/files.ts";
 import { SessionManager } from "./acp/session-manager.ts";
 import { addFolder, folderName, gitFolders, manualExisting } from "./hosts/folders.ts";
 import { handoff, HandoffLinks } from "./hosts/handoff.ts";
 import { applyHandoff, listRepos } from "./hosts/handoff-target.ts";
+import { commit, discard, gitStatus, pull, push, stage, unstage } from "./hosts/scm.ts";
 import { RemoteHosts } from "./hosts/hosts.ts";
 import { loadIdentity } from "./hosts/identity.ts";
 import { HttpError, isTrustedRequest, readJson } from "./http.ts";
@@ -27,6 +33,7 @@ import { LinkStore } from "./orchestration/links.ts";
 import { handleMcp } from "./orchestration/mcp.ts";
 import { ClaudeCodeSource } from "./sources/claude-code/index.ts";
 import { SourceRegistry } from "./sources/registry.ts";
+import { UsageMonitor } from "./usage/usage.ts";
 import { WorkingSet } from "./working/working.ts";
 
 const port = Number(process.env.BRAM_PORT ?? DEFAULT_DAEMON_PORT);
@@ -39,9 +46,11 @@ const registry = new SourceRegistry([new ClaudeCodeSource()]);
 const publish = (event: ServerEvent) => server.publish("events", JSON.stringify(event));
 const inbox = new Inbox(registry, publish);
 const working = new WorkingSet(publish);
+const usage = new UsageMonitor(publish);
 const sessions = new SessionManager(registry, launchers, (event) => {
   conductors.onEvent(event);
   inbox.onEvent(event);
+  usage.onEvent(event);
   publish(event);
 });
 const conductors = new Conductors(new LinkStore(), sessions, registry, `http://127.0.0.1:${port}/mcp`);
@@ -54,6 +63,20 @@ const folderInfo = (cwd: string): FolderInfo => ({
   name: folderName(cwd),
   projectId: registry.source("claude-code")?.projectIdForCwd(cwd) ?? cwd,
 });
+
+/**
+ * Папка проекта по id: проект с сессиями — cwd из лога; папка без сессий (git или
+ * добавленная вручную) — по id, который она получит после первой сессии.
+ */
+async function projectCwd(projectId: string): Promise<string> {
+  const found = await registry.locateProject(projectId);
+  if (found) return found.cwd;
+  const source = registry.source("claude-code");
+  for (const cwd of [...(await manualExisting()), ...(await gitFolders())]) {
+    if ((source?.projectIdForCwd(cwd) ?? cwd) === projectId) return cwd;
+  }
+  throw new HttpError(404, "Проект не найден");
+}
 
 /** WebSocket: свой поток событий или труба к демону удалённого хоста. */
 interface WsData {
@@ -74,6 +97,11 @@ const server = Bun.serve({
     "/api/host": guarded(async () => Response.json(identity)),
 
     "/api/hosts": guarded(async () => Response.json(hosts.list())),
+
+    // Лимиты подписки Claude на этом хосте (данные /usage), кэш на минуту.
+    "/api/usage": guarded(async (req) =>
+      Response.json(await usage.get(new URL(req.url).searchParams.get("fresh") === "1")),
+    ),
 
     // ── Перенос сессии на другой хост (docs/design/hosts.md) ──
 
@@ -119,6 +147,23 @@ const server = Bun.serve({
       }),
     },
 
+    // ── Файлы хоста: простой текстовый редактор (настройки, документы) ──
+
+    "/api/files/list": guarded(async (req) => {
+      const q = new URL(req.url).searchParams;
+      return Response.json(await listDir(q.get("dir"), q.get("all") === "1"));
+    }),
+
+    "/api/files/read": guarded(async (req) => Response.json(await readText(new URL(req.url).searchParams.get("path")))),
+
+    "/api/files/exists": guarded(async (req) =>
+      Response.json({ existing: await existingFiles(new URL(req.url).searchParams.getAll("path")) }),
+    ),
+
+    "/api/files/write": {
+      POST: guarded(async (req) => Response.json(await writeText(await readJson<FileWriteRequest>(req)))),
+    },
+
     "/api/projects": guarded(async () => Response.json(await registry.listProjects())),
 
     "/api/projects/:projectId/sessions": guarded(async (req) => {
@@ -136,6 +181,48 @@ const server = Bun.serve({
       if (!detail) throw new HttpError(404, "Сессия не найдена");
       return Response.json({ ...detail, summary: { ...detail.summary, ...conductors.roleOf(detail.summary.id) } });
     }),
+
+    // ── Субагенты и фоновые задачи сессии (карта агентов) ──
+
+    "/api/projects/:projectId/sessions/:sessionId/agents": guarded(async (req) => {
+      const agents = await registry.listAgents(req.params.projectId, req.params.sessionId);
+      if (!agents) throw new HttpError(404, "Сессия не найдена");
+      return Response.json(agents);
+    }),
+
+    "/api/projects/:projectId/sessions/:sessionId/agents/:agentId": guarded(async (req) => {
+      const raw = Number(new URL(req.url).searchParams.get("limit") ?? DEFAULT_LIMIT);
+      const limit = Math.min(Math.max(1, Number.isFinite(raw) ? raw : DEFAULT_LIMIT), MAX_LIMIT);
+      const { projectId, sessionId, agentId } = req.params;
+      const detail = await registry.readAgent(projectId, sessionId, agentId, { limit });
+      if (!detail) throw new HttpError(404, "Субагент не найден");
+      return Response.json(detail);
+    }),
+
+    // ── Git проекта: панель коммитов без диффов (hosts/scm.ts) ──
+
+    "/api/projects/:projectId/git/status": guarded(async (req) =>
+      Response.json(await gitStatus(await projectCwd(req.params.projectId))),
+    ),
+
+    "/api/projects/:projectId/git/:op": {
+      POST: guarded(async (req) => {
+        const cwd = await projectCwd(req.params.projectId);
+        const body = await readJson<GitPathsRequest & GitCommitRequest & GitPushRequest>(req);
+        const ops: Record<string, () => Promise<void>> = {
+          stage: () => stage(cwd, body.paths),
+          unstage: () => unstage(cwd, body.paths),
+          discard: () => discard(cwd, body.paths),
+          commit: () => commit(cwd, body),
+          push: () => push(cwd, !!body.publish),
+          pull: () => pull(cwd),
+        };
+        const op = ops[req.params.op];
+        if (!op) throw new HttpError(404, `Неизвестная git-операция: ${req.params.op}`);
+        await op();
+        return Response.json(await gitStatus(cwd));
+      }),
+    },
 
     // ── Управление живыми сессиями (ACP) ──
 
@@ -297,6 +384,7 @@ setInterval(() => publish({ type: "heartbeat" }), HEARTBEAT_MS);
 
 process.on("SIGINT", () => {
   sessions.dispose();
+  usage.dispose();
   hosts.dispose();
   process.exit(0);
 });

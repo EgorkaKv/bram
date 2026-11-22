@@ -11,6 +11,7 @@ import { ago } from "../time.ts";
 import { projectName, sessionTitle } from "../titles.ts";
 import { take, useChildren } from "../workspace.ts";
 import { Composer } from "./Composer.tsx";
+import { AgentsChip } from "./AgentMap.tsx";
 import { canHandoff, handoffOf, HandoffPanel } from "./Handoff.tsx";
 import { ConfigBar } from "./ConfigBar.tsx";
 import { Markdown } from "./Markdown.tsx";
@@ -290,6 +291,12 @@ export function SessionView(props: {
           return api.prompt(props.projectId, props.sessionId, text, images);
         }}
       >
+        <AgentsChip
+          projectId={props.projectId}
+          sessionId={props.sessionId}
+          title={detail.latest?.summary.title}
+          usage={detail.latest?.usage}
+        />
         <Show when={session()?.config.length}>
           <ConfigBar
             config={session()!.config}
@@ -351,12 +358,12 @@ const STATUS_TEXT: Record<LiveStatus | "none", string> = {
   error: "ошибка",
 };
 
-function CopyButton(props: { text: string }) {
+function CopyButton(props: { text: string; title?: string }) {
   const [done, setDone] = createSignal(false);
   return (
     <button
       class="copy"
-      title="Копировать промпт"
+      title={props.title ?? "Копировать промпт"}
       onClick={() => {
         void navigator.clipboard?.writeText(props.text);
         setDone(true);
@@ -368,7 +375,7 @@ function CopyButton(props: { text: string }) {
   );
 }
 
-function FeedItem(props: { item: SessionItem }) {
+export function FeedItem(props: { item: SessionItem }) {
   return (
     <Switch>
       <Match when={props.item.kind === "user" && props.item}>
@@ -383,6 +390,7 @@ function FeedItem(props: { item: SessionItem }) {
         {(item) => (
           <div class="msg-assistant">
             <Markdown text={item().text} />
+            <CopyButton text={item().text} title="Копировать ответ (markdown)" />
           </div>
         )}
       </Match>

@@ -4,7 +4,7 @@ import { HttpError } from "../http.ts";
 export async function git(
   cwd: string,
   args: string[],
-  opts: { env?: Record<string, string>; status?: number } = {},
+  opts: { env?: Record<string, string>; status?: number; timeoutMs?: number } = {},
 ): Promise<string> {
   const proc = Bun.spawn(["git", ...args], {
     cwd,
@@ -14,12 +14,31 @@ export async function git(
     stderr: "pipe",
     windowsHide: true,
   });
+  // Сетевые команды могут повиснуть на окне ввода логина (credential manager):
+  // терминала у демона нет, так что лучше оборвать и сказать об этом.
+  let timedOut = false;
+  const timer = opts.timeoutMs
+    ? setTimeout(() => {
+        timedOut = true;
+        proc.kill();
+      }, opts.timeoutMs)
+    : undefined;
   const [out, err, code] = await Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
     proc.exited,
-  ]);
-  if (code !== 0) throw new HttpError(opts.status ?? 500, `git ${args[0]}: ${err.trim() || `код ${code}`}`);
+  ]).finally(() => clearTimeout(timer));
+  if (timedOut) {
+    throw new HttpError(
+      504,
+      `git ${args[0]}: нет ответа за ${Math.round(opts.timeoutMs! / 1000)} с — возможно, git ждёт ввода логина. Выполните команду в терминале.`,
+    );
+  }
+  if (code !== 0) {
+    // Часть причин git пишет в stdout (CONFLICT при pull, «nothing to commit»).
+    const why = [err.trim(), out.trim()].filter(Boolean).join("\n") || `код ${code}`;
+    throw new HttpError(opts.status ?? 500, `git ${args[0]}: ${why}`);
+  }
   return out.replace(/\s+$/, "");
 }
 

@@ -1,5 +1,7 @@
 import type {
   AgentKind,
+  AgentTask,
+  AgentTaskDetail,
   ProjectSummary,
   ServerEvent,
   SessionDetail,
@@ -21,6 +23,15 @@ export interface AgentSource {
     sessionId: string,
     opts: { limit: number },
   ): Promise<SessionDetail | null>;
+  /** Субагенты и фоновые задачи сессии; null — сессия не этого источника. Необязательно. */
+  listAgents?(projectId: string, sessionId: string): Promise<AgentTask[] | null>;
+  /** Лента одного субагента (или вывод фоновой задачи). */
+  readAgent?(
+    projectId: string,
+    sessionId: string,
+    agentId: string,
+    opts: { limit: number },
+  ): Promise<AgentTaskDetail | null>;
   /**
    * cwd проекта ровно в том виде, в каком его записал агент. Именно его нужно
    * передавать агенту при запуске/возобновлении, иначе лог уедет в другую папку

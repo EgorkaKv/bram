@@ -88,6 +88,8 @@ export function tagEvent(hostId: string | null, e: ServerEvent): ServerEvent {
     case "session-changed":
       remember(e.sessionId, hostId);
       return hostId ? { ...e, projectId: tagProject(hostId, e.projectId) } : e;
+    case "subagent-changed":
+      return hostId ? { ...e, projectId: tagProject(hostId, e.projectId) } : e;
     case "live-changed":
       return { ...e, session: tagged(hostId, e.session, e.session.sessionId) };
     case "permission-requested":

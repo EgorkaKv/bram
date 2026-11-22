@@ -8,6 +8,7 @@ import { ATTENTION, stateLine, stateOf } from "../state.ts";
 import { ago } from "../time.ts";
 import { loadSessionTitles, projectName, sessionTitle } from "../titles.ts";
 import { drop, hideProject, isConductor, take, useChildren, useProjectSessions, workingProjects } from "../workspace.ts";
+import { GitButton } from "./GitButton.tsx";
 import { HistoryButton } from "./HistoryButton.tsx";
 import { HostBadges } from "./HostBadges.tsx";
 import { ProjectChoices } from "./ProjectChoices.tsx";
@@ -188,6 +189,7 @@ function Column(props: { projectId: string; onOpen: OpenFn }) {
       <header class="col-head">
         <span class="col-name">{projectName(props.projectId)}</span>
         <span class="grow" />
+        <GitButton projectId={props.projectId} />
         <Show when={history().length}>
           <HistoryButton
             open={historyOpen()}
@@ -296,7 +298,7 @@ function Card(props: { entry: WorkingEntry; summary?: SessionSummary; onOpen: Op
         <UnloadButton sessionId={id()} class="icon hover-only take" />
         <button
           class="icon hover-only"
-          title="Убрать из рабочего набора (останется в истории)"
+          title="В историю: убрать из рабочего набора и выгрузить из памяти"
           onClick={(e) => {
             e.stopPropagation();
             void drop(id());

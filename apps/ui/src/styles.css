@@ -378,6 +378,19 @@ button:disabled {
 .loaded-count:disabled {
   cursor: default;
 }
+/* Лимиты подписки Claude в статус-баре (UsageMeter) */
+.usage-meter {
+  flex: none;
+  white-space: nowrap;
+  font-size: inherit;
+  color: var(--text-dim);
+}
+.usage-meter:hover {
+  color: var(--text);
+}
+.usage-meter.warn {
+  color: var(--amber);
+}
 
 .need-strip {
   flex: none;
@@ -743,6 +756,97 @@ button:disabled {
   padding: 3px 8px;
 }
 
+/* ── Файлы: панель проекта и текстовый редактор ── */
+
+.files-panel {
+  max-height: 50vh;
+  margin: 2px 0 4px;
+  padding: 2px 0;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.files-note {
+  padding: 3px 12px 3px 32px;
+  font-size: 12px;
+}
+.files-shortcuts {
+  padding-bottom: 2px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid var(--border);
+}
+.file-row {
+  font-size: 12px;
+  line-height: 18px;
+  padding-top: 1px;
+  padding-bottom: 1px;
+}
+.files-shortcuts .file-row {
+  padding-left: 32px;
+}
+.files-shortcuts .file-row .mark {
+  width: auto;
+  color: var(--text-dim);
+}
+.file-chev {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: 12px;
+  color: var(--text-dim);
+}
+.file-tree .file-row .title,
+.files-shortcuts .file-row .title {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.file-dirty {
+  color: var(--done);
+}
+.file-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.file-status {
+  max-width: 320px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.file-status.error {
+  color: var(--red);
+}
+.file-view .btn.on {
+  border-color: var(--text-dim);
+}
+.file-note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  font-size: 12px;
+}
+.file-editor {
+  flex: 1;
+  min-height: 0;
+}
+.file-editor[hidden] {
+  display: none;
+}
+.file-preview {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 18px;
+}
+.file-preview > .markdown {
+  max-width: 760px;
+  margin: 0 auto;
+}
+
 /* Свёрнутая полоска */
 .strip {
   display: flex;
@@ -949,12 +1053,14 @@ button:disabled {
 .feed > .empty {
   height: 100%;
 }
+/* Свои сообщения должны ловиться взглядом при прокрутке: тонированный фон и полоса слева. */
 .msg-user {
   position: relative;
   max-width: 724px;
   padding: 8px 12px;
-  background: var(--bg-2);
-  border: 1px solid var(--border);
+  background: #23272e;
+  border: 1px solid #343b45;
+  border-left: 3px solid var(--accent);
   border-radius: var(--radius);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -972,6 +1078,7 @@ button:disabled {
   transition: opacity 0.1s;
 }
 .msg-user:hover .copy,
+.msg-assistant:hover > .copy,
 .copy:focus-visible {
   opacity: 1;
 }
@@ -979,6 +1086,7 @@ button:disabled {
   color: var(--text);
 }
 .msg-assistant {
+  position: relative;
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
@@ -1360,4 +1468,400 @@ button:disabled {
 }
 .usage-line .dim {
   opacity: 0.7;
+}
+
+/* ── Git: панель коммитов (GitPanel.tsx) и значок в строке проекта ── */
+
+.git-btn {
+  position: relative;
+  opacity: 0.6;
+}
+.git-btn:hover,
+.git-btn.on {
+  opacity: 1;
+}
+.git-btn.on {
+  color: var(--text);
+}
+.git-badge {
+  position: absolute;
+  top: -3px;
+  right: -4px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--btn);
+  color: #fff;
+  font-size: 9px;
+  line-height: 14px;
+  text-align: center;
+}
+.git-panel {
+  display: flex;
+  flex-direction: column;
+  flex: none;
+  width: 340px;
+  min-height: 0;
+  background: var(--bg-2);
+  border-left: 1px solid var(--border);
+  font-size: 13px;
+}
+.git-panel.overlay {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  box-shadow: -6px 0 18px rgb(0 0 0 / 35%);
+}
+.git-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  height: 40px;
+  padding: 0 6px 0 10px;
+  color: var(--text-dim);
+}
+.git-title {
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.git-branch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px 8px;
+}
+.git-branch-name {
+  overflow: hidden;
+  max-width: 160px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.git-ab {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+.git-commit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 10px 8px;
+}
+.git-commit textarea {
+  width: 100%;
+  padding: 6px 8px;
+  resize: vertical;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+.git-commit textarea:focus {
+  border-color: var(--accent);
+  outline: none;
+}
+.git-note {
+  padding: 4px 10px;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+.git-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  margin: 0 10px 8px;
+  padding: 6px 4px 6px 8px;
+  border: 1px solid var(--red);
+  border-radius: 6px;
+}
+.git-error .error-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.git-groups {
+  flex: 1;
+  overflow-y: auto;
+  padding-bottom: 12px;
+}
+.git-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 8px 0 6px;
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+.git-group-head .chev {
+  width: 12px;
+  text-align: center;
+}
+.git-count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--bg-3);
+  font-size: 11px;
+  font-weight: normal;
+  text-align: center;
+}
+.git-file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 8px 0 24px;
+}
+.git-file:hover {
+  background: var(--bg-3);
+}
+.git-name {
+  flex: none;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.git-name.deleted {
+  text-decoration: line-through;
+}
+.git-dir {
+  overflow: hidden;
+  min-width: 0;
+  color: var(--text-dim);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.git-actions {
+  display: none;
+  gap: 2px;
+}
+.git-file:hover .git-actions,
+.git-group-head:hover .git-actions {
+  display: flex;
+}
+.git-letter {
+  flex: none;
+  width: 12px;
+  font-family: var(--mono);
+  font-size: 12px;
+  text-align: center;
+}
+/* Цвета букв как в VS Code (gitDecoration.*). */
+.git-letter.s-M,
+.git-letter.s-T {
+  color: #e2c08d;
+}
+.git-letter.s-A {
+  color: #81b88b;
+}
+.git-letter.s-U {
+  color: #73c991;
+}
+.git-letter.s-D {
+  color: #c74e39;
+}
+.git-letter.s-R,
+.git-letter.s-C {
+  color: #73c991;
+}
+.git-letter.s-conflict {
+  color: #e4676b;
+}
+
+/* Карта агентов: субагенты и фоновые задачи сессии (AgentMap.tsx), как в VS Code. */
+.agents-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 5px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+.agents-chip:hover {
+  background: var(--bg-3);
+  color: var(--text);
+}
+.agent-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-dim);
+}
+.agent-dot.running {
+  background: var(--green);
+  box-shadow: 0 0 0 3px rgb(129 184 139 / 18%);
+}
+.agent-dot.error {
+  background: var(--red);
+}
+.agent-dot.stopped {
+  background: var(--bg-3);
+  border: 1px solid var(--text-dim);
+}
+.agent-dot.unknown {
+  background: none;
+  border: 1px dashed var(--text-dim);
+}
+.agent-map-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 45%);
+}
+.agent-map {
+  display: flex;
+  flex-direction: column;
+  width: min(1040px, calc(100vw - 48px));
+  height: min(760px, calc(100vh - 48px));
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 12px 40px rgb(0 0 0 / 50%);
+}
+.agent-map-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 16px 16px 4px 24px;
+}
+.agent-map-head h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-map-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 24px 24px;
+}
+.agent-map-hint {
+  margin: 8px 0 20px;
+  color: var(--text-dim);
+}
+.agent-map-hint:not(:first-child) {
+  margin-top: 32px;
+}
+.agent-tree {
+  display: flex;
+  align-items: center;
+}
+.agent-tree > .agent-card.main {
+  flex: 0 1 440px;
+  min-width: 0;
+  cursor: default;
+}
+.agent-tree-link {
+  flex: 0 0 24px;
+  border-top: 1px solid var(--border);
+}
+.agent-branches {
+  display: flex;
+  flex: 1 1 440px;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+/* Ветка: вертикальная шина слева и отвод к карточке. */
+.agent-branch {
+  position: relative;
+  padding-left: 24px;
+}
+.agent-branch::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: -6px;
+  bottom: -6px;
+  border-left: 1px solid var(--border);
+}
+.agent-branch:first-child::before {
+  top: 50%;
+}
+.agent-branch:last-child::before {
+  bottom: 50%;
+}
+.agent-branch:only-child::before {
+  display: none;
+}
+.agent-branch::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 24px;
+  border-top: 1px solid var(--border);
+}
+.agent-card {
+  display: block;
+  width: 100%;
+  padding: 10px 14px;
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  text-align: left;
+}
+button.agent-card:hover {
+  background: var(--bg-3);
+}
+.agent-card-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  color: var(--text);
+}
+.agent-card.main .agent-card-title {
+  font-weight: 600;
+}
+.agent-card-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.agent-card-meta {
+  margin: 3px 0 0 18px;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+.agent-shells {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 450px));
+  gap: 12px;
+}
+.agent-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 24px 8px;
+  color: var(--text-dim);
+  font-size: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.agent-feed .io {
+  white-space: pre-wrap;
 }

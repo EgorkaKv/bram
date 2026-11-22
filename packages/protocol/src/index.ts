@@ -74,6 +74,48 @@ export interface SessionUsage {
   cacheTtlSec?: number;
 }
 
+// ── Субагенты и фоновые задачи сессии (карта агентов) ─────────────
+
+/** unknown — лог не говорит, чем кончилось (процесс агента, видимо, умер). */
+export type AgentTaskStatus = "running" | "done" | "error" | "stopped" | "unknown";
+
+/**
+ * Работа, которую сессия запустила вне основной ленты: субагент (инструмент
+ * Agent/Task) или фоновая shell-команда. GET /api/projects/:p/sessions/:s/agents.
+ */
+export interface AgentTask {
+  /** agentId субагента или id фоновой задачи shell. */
+  id: string;
+  kind: "agent" | "shell";
+  /** Описание субагента или команда shell. */
+  title: string;
+  /** Тип субагента (general-purpose, Explore…). */
+  agentType?: string;
+  model?: string;
+  status: AgentTaskStatus;
+  /** Запущен в фоне (основная сессия не ждала результата). */
+  background?: boolean;
+  startedAt?: string;
+  endedAt?: string;
+  /** Длительность по данным агента; у идущих — считать от startedAt. */
+  durationMs?: number;
+  /** Токены субагента (контекст последнего ответа, как считает Claude Code). */
+  tokens?: number;
+  toolUses?: number;
+  /** Есть ли лог (лента), который можно открыть. */
+  hasTranscript: boolean;
+}
+
+/** GET /api/projects/:p/sessions/:s/agents/:id — лента субагента или вывод shell-задачи. */
+export interface AgentTaskDetail {
+  task: AgentTask;
+  items: SessionItem[];
+  totalItems: number;
+  usage?: SessionUsage;
+  /** Хвост вывода фоновой shell-команды. */
+  output?: string;
+}
+
 // ── Живые сессии (управление через ACP) ────────────────────────────
 
 /**
@@ -290,6 +332,58 @@ export interface HandoffApplyResponse {
   transcriptPath: string;
 }
 
+// ── Git проекта: панель коммитов (/api/projects/:id/git/…) ──────────
+
+/**
+ * Буква состояния файла как в VS Code: M изменён, A добавлен, D удалён, R переименован,
+ * C скопирован, T сменился тип, U неотслеживаемый, ! конфликт слияния.
+ */
+export type GitFileStatus = "M" | "A" | "D" | "R" | "C" | "T" | "U" | "!";
+
+export interface GitChange {
+  /** Путь от корня репозитория, через «/». */
+  path: string;
+  /** Старый путь у переименованных. */
+  origPath?: string;
+  status: GitFileStatus;
+}
+
+/** GET /api/projects/:id/git/status. repo: false — папка не git-репозиторий. */
+export interface GitStatus {
+  repo: boolean;
+  /** Корень репозитория (проект может быть его подпапкой). */
+  root?: string;
+  /** Текущая ветка; null — detached HEAD. */
+  branch?: string | null;
+  /** Коммитов ещё нет. */
+  initial?: boolean;
+  upstream?: string;
+  ahead?: number;
+  behind?: number;
+  /** Есть ли remote, куда опубликовать ветку без upstream. */
+  hasRemote?: boolean;
+  staged?: GitChange[];
+  /** Неподготовленные и неотслеживаемые. */
+  unstaged?: GitChange[];
+  conflicts?: GitChange[];
+}
+
+/** stage / unstage / discard: пути от корня; без paths — все. */
+export interface GitPathsRequest {
+  paths?: string[];
+}
+
+export interface GitCommitRequest {
+  message: string;
+  /** Ничего не подготовлено: сначала подготовить все изменения (smart commit VS Code). */
+  all?: boolean;
+}
+
+export interface GitPushRequest {
+  /** У ветки нет upstream: push -u <remote> <ветка>. */
+  publish?: boolean;
+}
+
 // ── Запросы UI → демон ─────────────────────────────────────────────
 
 /** Новая сессия: в существующем проекте (projectId) или в любой папке (cwd). */
@@ -341,6 +435,56 @@ export interface PermissionAnswer {
   optionId?: string;
 }
 
+// ── Файлы хоста: простой просмотр и правка текстов (настройки, документы) ──
+
+export interface FileEntry {
+  name: string;
+  dir: boolean;
+}
+
+/** GET /api/files/list?dir= — содержимое папки (node_modules и .git скрыты без all=1). */
+export interface DirListing {
+  /** Абсолютный путь папки (`~` раскрыт). */
+  dir: string;
+  entries: FileEntry[];
+  /** Записей больше лимита — показаны не все. */
+  truncated?: boolean;
+}
+
+/** GET /api/files/read?path= — текстовый файл до FILE_MAX_BYTES. */
+export interface FileContent {
+  path: string;
+  content: string;
+  /** mtime в мс: вернуть в FileWriteRequest.expectedMtime, чтобы не затереть чужие правки. */
+  mtime: number;
+  size: number;
+  /** Файл начинался с UTF-8 BOM: при записи он вернётся. */
+  bom?: boolean;
+}
+
+/** POST /api/files/write. 409 — файл изменился на диске после чтения (или уже существует). */
+export interface FileWriteRequest {
+  path: string;
+  content: string;
+  /** mtime из FileContent; null — создать новый файл (409, если он уже есть). */
+  expectedMtime: number | null;
+  bom?: boolean;
+}
+
+export interface FileWriteResponse {
+  path: string;
+  mtime: number;
+  size: number;
+}
+
+/** GET /api/files/exists?path=a&path=b — какие из путей существуют как файлы. */
+export interface FilesExistResponse {
+  /** Входные пути (как переданы) → абсолютный путь, если файл есть. */
+  existing: Record<string, string>;
+}
+
+export const FILE_MAX_BYTES = 2 * 1024 * 1024;
+
 /** События, которые демон пушит по WebSocket. */
 export type ServerEvent =
   /** Первое сообщение после подключения. Новый daemonId = демон перезапущен. */
@@ -359,7 +503,38 @@ export type ServerEvent =
   | { type: "permission-requested"; request: PermissionRequest }
   | { type: "permission-resolved"; id: string; sessionId: string }
   /** Только у демона ПК: статусы удалённых хостов (полный список). */
-  | { type: "hosts-changed"; hosts: HostInfo[] };
+  | { type: "hosts-changed"; hosts: HostInfo[] }
+  /** Лимиты подписки этого хоста обновились (после хода агента или по запросу). */
+  | { type: "usage"; usage: UsageLimits }
+  /** Изменился лог субагента сессии (или его метаданные). */
+  | { type: "subagent-changed"; projectId: string; sessionId: string; agentId: string };
+
+// ── Лимиты подписки Claude (данные команды /usage) ──
+
+export interface UsageWindow {
+  /** Израсходовано, 0–100. */
+  usedPercent: number;
+  /** Когда окно сбросится (ISO), если известно. */
+  resetsAt?: string;
+}
+
+/** GET /api/usage — лимиты аккаунта Claude, под которым работает демон этого хоста. */
+export interface UsageLimits {
+  /** false — лимиты подписки неприменимы (API-ключ, Bedrock…) или ещё неизвестны. */
+  available: boolean;
+  /** 'pro' | 'max' | 'team' | 'enterprise' … */
+  subscription?: string;
+  /** Окно 5 часов («сессия» в терминах Claude). */
+  fiveHour?: UsageWindow;
+  /** Неделя, все модели. */
+  weekly?: UsageWindow;
+  /** Недельные окна отдельных моделей (Opus, Sonnet…), если они есть у тарифа. */
+  weeklyModels?: (UsageWindow & { name: string })[];
+  /** Когда данные получены (ISO). */
+  fetchedAt?: string;
+  /** Последний запрос не удался; данные (если есть) — от прошлого раза. */
+  error?: string;
+}
 
 export const DEFAULT_DAEMON_PORT = 4317;
 export const HEARTBEAT_MS = 10_000;

@@ -1,6 +1,14 @@
 import type {
+  AgentTask,
+  AgentTaskDetail,
   ChildSession,
+  DirListing,
+  FileContent,
+  FilesExistResponse,
+  FileWriteRequest,
+  FileWriteResponse,
   FolderInfo,
+  GitStatus,
   HandoffLink,
   HandoffRequest,
   HandoffResponse,
@@ -14,6 +22,7 @@ import type {
   SessionSummary,
   StartSessionRequest,
   StartSessionResponse,
+  UsageLimits,
   WorkingEntry,
 } from "@bram/protocol";
 import { hostName, hostOfId, hostPrefix, hosts, splitProject, tagged, tagProject } from "./hosts.ts";
@@ -109,6 +118,20 @@ export const api = {
     }
   },
 
+  /** Субагенты и фоновые задачи сессии (карта агентов). */
+  agents: (projectId: string, sessionId: string) => {
+    const { hostId, id } = splitProject(projectId);
+    return request<AgentTask[]>(hostId, `/api/projects/${enc(id)}/sessions/${enc(sessionId)}/agents`);
+  },
+  /** Лента субагента или вывод фоновой задачи. */
+  agent: (projectId: string, sessionId: string, agentId: string, limit = 500) => {
+    const { hostId, id } = splitProject(projectId);
+    return request<AgentTaskDetail>(
+      hostId,
+      `/api/projects/${enc(id)}/sessions/${enc(sessionId)}/agents/${enc(agentId)}?limit=${limit}`,
+    );
+  },
+
   children: async (sessionId: string) => {
     const host = hostOfId(sessionId);
     const list = await request<ChildSession[]>(host, `/api/sessions/${enc(sessionId)}/children`);
@@ -169,9 +192,43 @@ export const api = {
   /** Связи «сессия ПК → сессия хоста» (хранит локальный демон). */
   handoffs: async () =>
     (await request<HandoffLink[]>(null, "/api/handoffs")).map((l) => tagged(l.hostId, l, l.sessionId)),
+  /** Файлы хоста (простой текстовый редактор). Пути абсолютные, `~` — домашняя папка хоста. */
+  files: {
+    list: (host: Host, dir: string, all = false) =>
+      request<DirListing>(host, `/api/files/list?dir=${enc(dir)}${all ? "&all=1" : ""}`),
+    read: (host: Host, path: string) => request<FileContent>(host, `/api/files/read?path=${enc(path)}`),
+    /** 409 — файл изменился на диске после чтения (или уже существует при создании). */
+    write: (host: Host, req: FileWriteRequest) => post<FileWriteResponse>(host, "/api/files/write", req),
+    exists: async (host: Host, paths: string[]) =>
+      (await request<FilesExistResponse>(host, `/api/files/exists?${paths.map((p) => `path=${enc(p)}`).join("&")}`))
+        .existing,
+  },
+  /** Git проекта (панель коммитов). Операции возвращают свежий статус. */
+  gitStatus: (projectId: string) => {
+    const { hostId, id } = splitProject(projectId);
+    return request<GitStatus>(hostId, `/api/projects/${enc(id)}/git/status`);
+  },
+  git: (
+    projectId: string,
+    op: "stage" | "unstage" | "discard" | "commit" | "push" | "pull",
+    body: { paths?: string[]; message?: string; all?: boolean; publish?: boolean } = {},
+  ) => {
+    const { hostId, id } = splitProject(projectId);
+    return post<GitStatus>(hostId, `/api/projects/${enc(id)}/git/${op}`, body);
+  },
   /** Удалённые хосты (знает только локальный демон). */
   hosts: () => request<HostInfo[]>(null, "/api/hosts"),
+  /** Лимиты подписки Claude каждого доступного хоста; fresh — мимо минутного кэша демона. */
+  usage: (fresh = false) =>
+    fromAll<HostUsage>(async (host) => [
+      { host, usage: await request<UsageLimits>(host, `/api/usage${fresh ? "?fresh=1" : ""}`) },
+    ]),
 };
+
+export interface HostUsage {
+  host: Host;
+  usage: UsageLimits;
+}
 
 export function wsUrl(host: Host = null): string {
   const base = BASE ? new URL(BASE) : new URL(location.href);

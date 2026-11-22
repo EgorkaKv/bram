@@ -1,10 +1,35 @@
-import type { SessionItem, SessionUsage } from "@bram/protocol";
+import type { AgentTaskStatus, SessionItem, SessionUsage } from "@bram/protocol";
 
 type ToolItem = Extract<SessionItem, { kind: "tool" }>;
 
 const MAX_INPUT = 4_000;
 const MAX_OUTPUT = 8_000;
 const MAX_SUMMARY = 200;
+
+/**
+ * Субагент или фоновая shell-команда, как их видно из лога сессии: вызов
+ * инструмента, его результат и `<task-notification>` о завершении.
+ */
+export interface TaskTrack {
+  kind: "agent" | "shell";
+  toolUseId: string;
+  /** agentId субагента / id фоновой задачи; появляется с результатом вызова. */
+  taskId?: string;
+  title: string;
+  agentType?: string;
+  model?: string;
+  background?: boolean;
+  status: AgentTaskStatus;
+  startedAt?: string;
+  endedAt?: string;
+  durationMs?: number;
+  tokens?: number;
+  toolUses?: number;
+  /** Файл вывода фоновой задачи (для shell — сам вывод команды). */
+  outputFile?: string;
+}
+
+const TASK_TOOLS = new Set(["Agent", "Task"]);
 
 /**
  * Инкрементальный парсер JSONL-лога сессии Claude Code.
@@ -19,6 +44,11 @@ export class ClaudeSessionParser {
   firstPrompt?: string;
 
   private readonly tools = new Map<string, ToolItem>();
+  /** Субагенты и фоновые задачи по id вызова инструмента. */
+  private readonly taskTracks = new Map<string, TaskTrack>();
+  private readonly taskByTaskId = new Map<string, TaskTrack>();
+  /** Вызовы Bash без результата: команда станет фоновой задачей, если её отправят в фон. */
+  private readonly pendingBash = new Map<string, { command: string; ts?: string }>();
   private seq = 0;
   /** Последний ответ основной цепочки: заполненность контекста. */
   private lastUsage?: { tokens: number; at?: string; model?: string };
@@ -26,6 +56,17 @@ export class ClaudeSessionParser {
   private cacheTtlSec?: number;
   /** Окно контекста по выводу `/context`, по моделям. */
   private readonly reportedWindows = new Map<string, number>();
+
+  /**
+   * sidechain: разбирать записи с isSidechain — так пишутся логи субагентов
+   * (`<session>/subagents/agent-<id>.jsonl`); в логе основной сессии их пропускаем.
+   */
+  constructor(private readonly opts: { sidechain?: boolean } = {}) {}
+
+  /** Субагенты и фоновые задачи в порядке запуска. */
+  get tasks(): TaskTrack[] {
+    return [...this.taskTracks.values()];
+  }
 
   get title(): string | undefined {
     return this.customTitle ?? this.aiTitle;
@@ -62,12 +103,21 @@ export class ClaudeSessionParser {
         return;
       case "user":
         return this.onUser(entry);
+      case "queue-operation":
+        // Уведомление о фоновой задаче, пришедшее посреди хода, бывает только здесь.
+        if (entry.operation === "enqueue") this.onTaskNotifications(str(entry.content), str(entry.timestamp));
+        return;
+      case "attachment": {
+        const a = entry.attachment as Record<string, unknown> | undefined;
+        if (a?.type === "queued_command") this.onTaskNotifications(str(a.prompt), str(entry.timestamp));
+        return;
+      }
       case "assistant":
         return this.onAssistant(entry);
       case "system":
         if (entry.subtype === "compact_boundary") {
           this.push({ kind: "system", id: this.id(entry), ts: str(entry.timestamp), text: "Контекст сжат" });
-        } else if (entry.subtype === "local_command" && !entry.isSidechain) {
+        } else if (entry.subtype === "local_command" && !this.skipSide(entry)) {
           this.onLocalCommand(entry, str(entry.content) ?? "");
         }
         return;
@@ -102,10 +152,17 @@ export class ClaudeSessionParser {
   }
 
   private onUser(entry: Record<string, unknown>): void {
-    if (entry.isSidechain || entry.isMeta) return;
+    if (this.skipSide(entry) || entry.isMeta) return;
     const ts = str(entry.timestamp);
     const content = (entry.message as { content?: unknown } | undefined)?.content;
     if (typeof content === "string" && this.onLocalCommand(entry, content)) return;
+    if (typeof content === "string" && content.trimStart().startsWith("<task-notification>")) {
+      // Claude Code сам будит сессию уведомлением о фоновой задаче: это не реплика человека.
+      const notes = this.onTaskNotifications(content, ts);
+      const text = notes.map((n) => n.summary ?? `Фоновая задача ${n.taskId}: ${n.status}`).join("\n");
+      if (text) this.push({ kind: "system", id: this.id(entry), ts, text: unescapeXml(text) });
+      return;
+    }
     const texts: string[] = [];
 
     if (typeof content === "string") {
@@ -114,7 +171,7 @@ export class ClaudeSessionParser {
       for (const block of content as Record<string, unknown>[]) {
         if (block.type === "text") texts.push(str(block.text) ?? "");
         else if (block.type === "image") texts.push("[изображение]");
-        else if (block.type === "tool_result") this.onToolResult(block);
+        else if (block.type === "tool_result") this.onToolResult(block, entry.toolUseResult, ts);
       }
     }
 
@@ -155,7 +212,7 @@ export class ClaudeSessionParser {
   }
 
   private onAssistant(entry: Record<string, unknown>): void {
-    if (entry.isSidechain) return;
+    if (this.skipSide(entry)) return;
     const ts = str(entry.timestamp);
     const message = entry.message as Record<string, unknown> | undefined;
     if (message) this.onUsage(message, ts);
@@ -168,6 +225,12 @@ export class ClaudeSessionParser {
         if (text) this.push({ kind: "assistant", id: this.id(entry), ts, text });
       } else if (block.type === "tool_use") {
         const input = (block.input ?? {}) as Record<string, unknown>;
+        const handback = block.name === "SubagentHandback" ? str(input.message)?.trim() : undefined;
+        if (handback) {
+          // Итоговый отчёт субагента родителю: показываем как ответ, а не как вызов инструмента.
+          this.push({ kind: "assistant", id: str(block.id) ?? this.id(entry), ts, text: handback });
+          continue;
+        }
         const item: ToolItem = {
           kind: "tool",
           id: str(block.id) ?? this.id(entry),
@@ -178,17 +241,117 @@ export class ClaudeSessionParser {
         };
         this.tools.set(item.id, item);
         this.push(item);
+        this.onTaskToolUse(item.id, item.name, input, ts);
       }
     }
   }
 
-  private onToolResult(block: Record<string, unknown>): void {
+  private onToolResult(block: Record<string, unknown>, result: unknown, ts: string | undefined): void {
+    this.onTaskToolResult(block, result, ts);
     const tool = this.tools.get(str(block.tool_use_id) ?? "");
     if (!tool) return;
     tool.output = truncate(resultText(block.content), MAX_OUTPUT);
     if (block.is_error) tool.isError = true;
     // Результат пришёл: ссылка на вызов больше не нужна.
     this.tools.delete(tool.id);
+  }
+
+  private skipSide(entry: Record<string, unknown>): boolean {
+    return !!entry.isSidechain && !this.opts.sidechain;
+  }
+
+  private onTaskToolUse(id: string, name: string, input: Record<string, unknown>, ts: string | undefined): void {
+    if (TASK_TOOLS.has(name)) {
+      this.taskTracks.set(id, {
+        kind: "agent",
+        toolUseId: id,
+        title: str(input.description) ?? (str(input.prompt) ?? "Субагент").slice(0, MAX_SUMMARY),
+        agentType: str(input.subagent_type),
+        model: str(input.model),
+        background: input.run_in_background === true || undefined,
+        status: "running",
+        startedAt: ts,
+      });
+    } else if (name === "Bash") {
+      const command = str(input.command);
+      if (command) this.pendingBash.set(id, { command, ts });
+    }
+  }
+
+  /**
+   * Результат вызова: у субагента — agentId и (если ждали) итог; у Bash —
+   * backgroundTaskId, если команду отправили в фон (сразу или по таймауту);
+   * у TaskStop — какую задачу остановили.
+   */
+  private onTaskToolResult(block: Record<string, unknown>, result: unknown, ts: string | undefined): void {
+    const id = str(block.tool_use_id) ?? "";
+    const r = (result && typeof result === "object" ? result : {}) as Record<string, unknown>;
+    const track = this.taskTracks.get(id);
+    if (track) {
+      const agentId = str(r.agentId);
+      if (agentId) {
+        track.taskId = agentId;
+        this.taskByTaskId.set(agentId, track);
+      }
+      if (r.isAsync === true || r.status === "async_launched") {
+        track.background = true;
+        track.outputFile ??= str(r.outputFile);
+      } else if (track.status === "running") {
+        // Синхронный вызов: результат и есть конец работы субагента.
+        track.status = block.is_error ? "error" : "done";
+        track.endedAt = ts;
+        if (num(r.totalDurationMs)) track.durationMs = num(r.totalDurationMs);
+        if (num(r.totalTokens)) track.tokens = num(r.totalTokens);
+        if (num(r.totalToolUseCount)) track.toolUses = num(r.totalToolUseCount);
+      }
+      return;
+    }
+    const bash = this.pendingBash.get(id);
+    if (bash) {
+      this.pendingBash.delete(id);
+      const taskId = str(r.backgroundTaskId);
+      if (!taskId) return;
+      const shell: TaskTrack = {
+        kind: "shell",
+        toolUseId: id,
+        taskId,
+        title: bash.command,
+        background: true,
+        status: "running",
+        startedAt: bash.ts,
+        outputFile: /Output is being written to: (.+?\.output)/.exec(resultText(block.content))?.[1],
+      };
+      this.taskTracks.set(id, shell);
+      this.taskByTaskId.set(taskId, shell);
+      return;
+    }
+    const stopped = this.taskByTaskId.get(str(r.task_id) ?? "");
+    if (stopped && stopped.status === "running" && !block.is_error) {
+      stopped.status = "stopped";
+      stopped.endedAt = ts;
+    }
+  }
+
+  /** `<task-notification>`: фоновая задача завершилась (или упала, или её убили). */
+  private onTaskNotifications(text: string | undefined, ts: string | undefined): TaskNotification[] {
+    if (!text?.includes("<task-notification>")) return [];
+    const notes = taskNotificationsOf(text);
+    for (const n of notes) {
+      const track = this.taskTracks.get(n.toolUseId ?? "") ?? this.taskByTaskId.get(n.taskId);
+      if (!track) continue;
+      if (!track.taskId) {
+        track.taskId = n.taskId;
+        this.taskByTaskId.set(n.taskId, track);
+      }
+      track.status = notificationStatus(n.status);
+      // Одна и та же задача может уведомить несколько раз (субагента продолжили).
+      track.endedAt = ts ?? track.endedAt;
+      track.durationMs = n.durationMs ?? track.durationMs;
+      track.tokens = n.tokens ?? track.tokens;
+      track.toolUses = n.toolUses ?? track.toolUses;
+      track.outputFile ??= n.outputFile;
+    }
+    return notes;
   }
 
   private push(item: SessionItem): void {
@@ -215,6 +378,69 @@ function num(v: unknown): number {
  */
 function defaultContextWindow(model: string | undefined): number | undefined {
   return model && /^claude-(opus|sonnet)-([5-9]|\d{2})/.test(model) ? 1_000_000 : undefined;
+}
+
+interface TaskNotification {
+  taskId: string;
+  status: string;
+  toolUseId?: string;
+  summary?: string;
+  outputFile?: string;
+  tokens?: number;
+  toolUses?: number;
+  durationMs?: number;
+}
+
+/**
+ * Все `<task-notification>` в тексте. Тело `<result>` — контекст для модели
+ * (в нём может быть процитирован чужой тег), поэтому поля ищем до него.
+ * Уведомление без `<status>` — промежуточное (задача ещё идёт): пропускаем.
+ */
+function taskNotificationsOf(text: string): TaskNotification[] {
+  const out: TaskNotification[] = [];
+  const open = "<task-notification>";
+  const close = "</task-notification>";
+  let start = text.indexOf(open);
+  while (start !== -1) {
+    const end = text.indexOf(close, start + open.length);
+    if (end === -1) break;
+    const whole = text.slice(start + open.length, end);
+    const body = whole.split("<result>", 1)[0]!;
+    // <usage> идёт после <result>: ищем его за последним </result>.
+    const usage = whole.slice(whole.lastIndexOf("</result>") + 1);
+    const field = (tag: string) => tagText(body, tag)?.trim() || undefined;
+    const count = (tag: string) => {
+      const v = Number(tagText(usage, tag)?.trim());
+      return Number.isFinite(v) && v > 0 ? v : undefined;
+    };
+    const taskId = field("task-id");
+    const status = field("status");
+    if (taskId && status) {
+      out.push({
+        taskId,
+        status,
+        toolUseId: field("tool-use-id"),
+        summary: field("summary"),
+        outputFile: field("output-file"),
+        tokens: count("subagent_tokens") ?? count("total_tokens"),
+        toolUses: count("tool_uses"),
+        durationMs: count("duration_ms"),
+      });
+    }
+    start = text.indexOf(open, end + close.length);
+  }
+  return out;
+}
+
+function notificationStatus(status: string): AgentTaskStatus {
+  if (status === "completed") return "done";
+  if (status === "failed") return "error";
+  if (status === "killed" || status === "stopped" || status === "cancelled") return "stopped";
+  return "unknown";
+}
+
+function unescapeXml(s: string): string {
+  return s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
 }
 
 function tagText(text: string, tag: string): string | undefined {

@@ -1,9 +1,12 @@
-import { createEffect, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createSignal, For, Match, onCleanup, onMount, Show, Switch } from "solid-js";
+import { FileView } from "./components/FileView.tsx";
 import { Folders } from "./components/Folders.tsx";
+import { GitDock } from "./components/GitPanel.tsx";
 import { NewSessionView } from "./components/NewSessionView.tsx";
 import { Pult } from "./components/Pult.tsx";
 import { SessionView } from "./components/SessionView.tsx";
 import { StatusBar } from "./components/StatusBar.tsx";
+import { type FileRef, sameFile } from "./files.ts";
 import { hosts } from "./hosts.ts";
 import { debounce, live, onLiveEvent } from "./live.ts";
 import { setupNotifications } from "./notify.ts";
@@ -15,6 +18,8 @@ export interface Selection {
   sessionId: string | null;
   /** Черновик в папке без сессий: проекта у демона ещё нет, запуск — по cwd. */
   cwd?: string;
+  /** Панель текстового файла (sessionId null, projectId — проект, откуда открыт, или ""). */
+  file?: FileRef;
 }
 
 /** Открыть сессию: Ctrl/⌘+клик — рядом (до MAX_PANES), иначе в активной панели. */
@@ -33,14 +38,15 @@ function load(): Saved {
   try {
     const s = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "null") as Saved | null;
     // Черновики новых сессий не восстанавливаем.
-    const panes = (s?.panes ?? []).filter((p) => p.sessionId);
+    const panes = (s?.panes ?? []).filter((p) => p.sessionId || p.file);
     return { panes, focus: Math.min(s?.focus ?? 0, Math.max(0, panes.length - 1)), mode: panes.length ? (s?.mode ?? "pult") : "pult" };
   } catch {
     return { panes: [], focus: 0, mode: "pult" };
   }
 }
 
-const same = (a: Selection, b: Selection) => a.projectId === b.projectId && a.sessionId === b.sessionId;
+const same = (a: Selection, b: Selection) =>
+  a.file || b.file ? sameFile(a.file, b.file) : a.projectId === b.projectId && a.sessionId === b.sessionId;
 
 /**
  * Два режима одного окна (docs/design/ui.md):
@@ -111,38 +117,61 @@ export function App() {
   const openIds = () => panes().flatMap((p) => (p.sessionId ? [p.sessionId] : []));
 
   return (
-    <Show when={mode() === "session" && panes().length} fallback={<Pult onOpen={open} />}>
+    <Show
+      when={mode() === "session" && panes().length}
+      fallback={
+        <>
+          <Pult onOpen={open} />
+          <GitDock overlay />
+        </>
+      }
+    >
       <div class="layout">
         <div class="layout-body">
           <Folders openIds={openIds()} onOpen={open} onHome={() => setMode("pult")} />
           <main class="panes">
             <For each={panes()}>
               {(p, i) => (
-                <Show
-                  when={p.sessionId}
-                  fallback={
-                    <NewSessionView
-                      projectId={p.projectId}
-                      cwd={p.cwd}
-                      onStarted={(sel) => replace(i(), sel)}
-                      onClose={() => close(i())}
-                    />
-                  }
-                >
-                  {(sid) => (
-                    <SessionView
-                      projectId={p.projectId}
-                      sessionId={sid()}
-                      focused={panes().length > 1 && focus() === i()}
-                      onFocus={() => setFocus(i())}
-                      onClose={() => close(i())}
-                      onOpen={open}
-                    />
-                  )}
-                </Show>
+                <Switch>
+                  <Match when={p.file}>
+                    {(file) => (
+                      <FileView
+                        file={file()}
+                        focused={panes().length > 1 && focus() === i()}
+                        onFocus={() => setFocus(i())}
+                        onClose={() => close(i())}
+                      />
+                    )}
+                  </Match>
+                  <Match when={true}>
+                    <Show
+                      when={p.sessionId}
+                      fallback={
+                        <NewSessionView
+                          projectId={p.projectId}
+                          cwd={p.cwd}
+                          onStarted={(sel) => replace(i(), sel)}
+                          onClose={() => close(i())}
+                        />
+                      }
+                    >
+                      {(sid) => (
+                        <SessionView
+                          projectId={p.projectId}
+                          sessionId={sid()}
+                          focused={panes().length > 1 && focus() === i()}
+                          onFocus={() => setFocus(i())}
+                          onClose={() => close(i())}
+                          onOpen={open}
+                        />
+                      )}
+                    </Show>
+                  </Match>
+                </Switch>
               )}
             </For>
           </main>
+          <GitDock />
         </div>
         <StatusBar openIds={openIds()} onOpen={open} />
       </div>

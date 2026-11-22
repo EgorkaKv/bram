@@ -5,8 +5,9 @@ import { ATTENTION, isUrgent, stateOf, type UiState } from "../state.ts";
 import { projectName, sessionTitle } from "../titles.ts";
 import { unload, unloadable } from "../workspace.ts";
 import { StatusDot } from "./StatusDot.tsx";
+import { UsageMeter } from "./UsageMeter.tsx";
 
-/** Счётчики «что ждёт тебя»: ждут решения / ошибки / готово / в работе. */
+/** Счётчики «что ждёт тебя»: ждут решения / ошибки / готово / в работе; лимиты подписки. */
 export function Counters() {
   const awaiting = () => Object.keys(live.permissions).length;
   const errors = () =>
@@ -32,6 +33,7 @@ export function Counters() {
       </Show>
       <span class="count">{running()} в работе</span>
       <Loaded />
+      <UsageMeter />
     </span>
   );
 }
