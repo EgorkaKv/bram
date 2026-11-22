@@ -174,7 +174,7 @@ export function Composer(props: {
           if (props.autofocus) queueMicrotask(() => el.focus());
         }}
         rows={2}
-        placeholder={ghost() ?? props.placeholder}
+        placeholder={ghost() ? `${ghost()}  ⇥ Tab` : props.placeholder}
         classList={{ suggested: !!ghost() }}
         title={ghost() ? "Tab — подставить подсказку, Esc — скрыть" : undefined}
         value={text()}
@@ -220,9 +220,6 @@ export function Composer(props: {
       <div class="composer-bar">
         {props.children}
         <span class="grow" />
-        <Show when={ghost()}>
-          <span class="composer-hint">Tab — подставить подсказку</span>
-        </Show>
         <Show when={props.busy && props.onStop}>
           <button class="send stop" onClick={() => props.onStop?.()} title="Прервать текущий ход агента">
             ■

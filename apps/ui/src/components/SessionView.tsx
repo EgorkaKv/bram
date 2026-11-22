@@ -269,7 +269,7 @@ export function SessionView(props: {
         <For each={permissions()}>{(p) => <PermissionCard request={p} />}</For>
         <Show when={session()?.status === "running" || session()?.status === "starting"}>
           <div class="working">
-            <span class="spinner">✻</span> {session()?.status === "starting" ? "Подключается…" : "Работает…"}
+            <span class="spinner">✻</span> {session()?.status === "starting" ? "Подключается…" : (session()?.activity ?? "Работает…")}
           </div>
         </Show>
       </div>
