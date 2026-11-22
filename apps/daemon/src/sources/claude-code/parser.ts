@@ -135,7 +135,7 @@ export class ClaudeSessionParser {
           this.push(item);
           this.compact = { item };
         } else if (entry.subtype === "local_command" && !this.skipSide(entry)) {
-          this.onLocalCommand(entry, str(entry.content) ?? "");
+          this.onLocalCommand(entry, str(entry.content) ?? "", true);
         }
         return;
     }
@@ -145,13 +145,16 @@ export class ClaudeSessionParser {
    * Локальные слэш-команды (`/context`, `/model`, `/compact`…): Claude Code пишет
    * в лог вызов в `<command-name>` и вывод в `<local-command-stdout|stderr>` —
    * отдельной записью `system/local_command` (или, в старых версиях, `user`).
+   * Новые версии пишут вызов в `system/local_command` без тегов, текстом как он
+   * набран («/btw what is 2+2?», у записи есть `submitUuid`); вывод — всегда в тегах.
    * Возвращает false, если в тексте нет таких маркеров.
    */
-  private onLocalCommand(entry: Record<string, unknown>, raw: string): boolean {
+  private onLocalCommand(entry: Record<string, unknown>, raw: string, system = false): boolean {
     const ts = str(entry.timestamp);
-    const name = tagText(raw, "command-name")?.trim();
+    const plain = system ? plainCommand(raw) : undefined;
+    const name = plain?.name ?? tagText(raw, "command-name")?.trim();
     if (name) {
-      const args = tagText(raw, "command-args")?.trim();
+      const args = plain ? plain.args : tagText(raw, "command-args")?.trim();
       const item: SessionItem = { kind: "user", id: this.id(entry), ts, text: args ? `${name} ${args}` : name };
       const c = this.compact;
       if (name === "/compact" && c && !c.command) {
@@ -538,6 +541,13 @@ function stripHookReports(out: string): string {
     const msg = rest.length > MAX_HOOK_ERROR ? `${rest.slice(0, MAX_HOOK_ERROR)}…` : rest;
     return `\nХук ${hook}: ${msg}\n`;
   });
+}
+
+/** Вызов команды без тегов: «/name args» одной записью, без `<…>`-разметки. */
+function plainCommand(raw: string): { name: string; args?: string } | undefined {
+  const m = /^(\/[\w:.-]+)(?:\s+([\s\S]*))?$/.exec(raw.trim());
+  if (!m || raw.includes("<local-command-") || raw.includes("<command-name>")) return undefined;
+  return { name: m[1]!, args: m[2]?.trim() || undefined };
 }
 
 function stripAnsi(s: string): string {
