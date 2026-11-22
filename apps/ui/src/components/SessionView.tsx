@@ -139,7 +139,13 @@ export function SessionView(props: {
   const busy = () => session()?.status === "running" || session()?.status === "awaiting-permission";
   /** Сессия идёт в другом клиенте (VS Code, терминал), а мы к ней не подключены. */
   const activeElsewhere = () => !!detail.latest && ranElsewhere(props.sessionId, detail.latest.summary.updatedAt);
-  const statusText = () => (activeElsewhere() ? "идёт в другом окне" : STATUS_TEXT[session()?.status ?? "none"]);
+  const statusText = () => {
+    if (activeElsewhere()) return "идёт в другом окне";
+    const s = session();
+    // Работает — подпись хода как у Claude Code: текущая задача или глагол («Cogitating…»).
+    if (s?.status === "running" && s.activity) return s.activity;
+    return STATUS_TEXT[s?.status ?? "none"];
+  };
   /** Из истории: не в рабочем наборе и не суб-сессия (те живут в дирижёре). */
   const fromHistory = () => !isWorking(props.sessionId) && !parentId();
   const [taking, setTaking] = createSignal(false);
@@ -285,6 +291,7 @@ export function SessionView(props: {
         busy={busy()}
         autofocus={props.focused}
         draftKey={`session:${props.sessionId}`}
+        suggestion={session()?.suggestion}
         onStop={() => void api.cancel(props.sessionId).catch(alert)}
         onSend={(text, images) => {
           if (offline()) return Promise.reject(new Error(`${hostName(hostOfProject(props.projectId)!)} недоступна`));
@@ -340,7 +347,7 @@ function ChildChip(props: { child: ChildSession; parentProjectId: string; onOpen
       title={props.child.task}
       onClick={(e) => props.onOpen({ projectId: props.child.projectId, sessionId: props.child.sessionId }, e)}
     >
-      <StatusDot state={stateOf(props.child.sessionId)} size="sm" />
+      <StatusDot state={stateOf(props.child.sessionId)} size="sm" sessionId={props.child.sessionId} />
       {title()}
       <Show when={props.child.projectId !== props.parentProjectId}>
         <span class="dim">{projectName(props.child.projectId)}</span>

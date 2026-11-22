@@ -34,6 +34,13 @@ export interface TaskTrack {
 
 const TASK_TOOLS = new Set(["Agent", "Task"]);
 
+/** Пункт списка задач агента (TodoWrite или TaskCreate/TaskUpdate): из него подпись спиннера. */
+interface TodoEntry {
+  subject: string;
+  activeForm?: string;
+  status?: string;
+}
+
 /**
  * Инкрементальный парсер JSONL-лога сессии Claude Code.
  * Строки скармливаются по мере дописывания файла; состояние копится.
@@ -53,6 +60,12 @@ export class ClaudeSessionParser {
   /** Вызовы Bash без результата: команда станет фоновой задачей, если её отправят в фон. */
   private readonly pendingBash = new Map<string, { command: string; ts?: string }>();
   private seq = 0;
+  /** Последний список TodoWrite (инструмент каждый раз присылает его целиком). */
+  private todos: TodoEntry[] = [];
+  /** Задачи TaskCreate/TaskUpdate по id в порядке создания. */
+  private readonly todoTasks = new Map<string, TodoEntry>();
+  /** TaskCreate без результата: id задачи придёт в результате вызова. */
+  private readonly pendingTaskCreate = new Map<string, TodoEntry>();
   /** Последний ответ основной цепочки: заполненность контекста. */
   private lastUsage?: { tokens: number; at?: string; model?: string };
   /** TTL кеша по последней записи в кеш (ephemeral_1h / ephemeral_5m). */
@@ -76,6 +89,15 @@ export class ClaudeSessionParser {
   /** Субагенты и фоновые задачи в порядке запуска. */
   get tasks(): TaskTrack[] {
     return [...this.taskTracks.values()];
+  }
+
+  /**
+   * Чем агент занят по его списку задач: activeForm (или заголовок) первой задачи
+   * in_progress — так выбирает подпись спиннер Claude Code.
+   */
+  get activeTask(): string | undefined {
+    const current = [...this.todos, ...this.todoTasks.values()].find((t) => t.status === "in_progress");
+    return current ? (current.activeForm ?? current.subject) : undefined;
   }
 
   get title(): string | undefined {
@@ -316,6 +338,26 @@ export class ClaudeSessionParser {
     } else if (name === "Bash") {
       const command = str(input.command);
       if (command) this.pendingBash.set(id, { command, ts });
+    } else if (name === "TodoWrite" && Array.isArray(input.todos)) {
+      this.todos = (input.todos as Record<string, unknown>[]).map((t) => ({
+        subject: str(t.content) ?? "",
+        activeForm: str(t.activeForm) || undefined,
+        status: str(t.status),
+      }));
+    } else if (name === "TaskCreate") {
+      this.pendingTaskCreate.set(id, {
+        subject: str(input.subject) ?? "",
+        activeForm: str(input.activeForm) || undefined,
+        status: "pending",
+      });
+    } else if (name === "TaskUpdate") {
+      const taskId = str(input.taskId) ?? "";
+      const task = this.todoTasks.get(taskId);
+      if (!task) return;
+      if (input.status === "deleted") this.todoTasks.delete(taskId);
+      task.status = str(input.status) ?? task.status;
+      task.subject = str(input.subject) ?? task.subject;
+      task.activeForm = str(input.activeForm) || task.activeForm;
     }
   }
 
@@ -327,6 +369,14 @@ export class ClaudeSessionParser {
   private onTaskToolResult(block: Record<string, unknown>, result: unknown, ts: string | undefined): void {
     const id = str(block.tool_use_id) ?? "";
     const r = (result && typeof result === "object" ? result : {}) as Record<string, unknown>;
+    const created = this.pendingTaskCreate.get(id);
+    if (created) {
+      this.pendingTaskCreate.delete(id);
+      // id задачи — в toolUseResult.task.id; Claude Code нумерует задачи по порядку.
+      const taskId = str((r.task as Record<string, unknown> | undefined)?.id) ?? String(this.todoTasks.size + 1);
+      if (!block.is_error) this.todoTasks.set(taskId, created);
+      return;
+    }
     const track = this.taskTracks.get(id);
     if (track) {
       const agentId = str(r.agentId);

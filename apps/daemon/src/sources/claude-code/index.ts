@@ -13,6 +13,7 @@ import type {
 import { readHead, readLinesFrom, readTail } from "../../util/lines.ts";
 import type { AgentSource } from "../types.ts";
 import { ClaudeSessionParser, cleanUserText, type TaskTrack } from "./parser.ts";
+import { spinnerVerbs } from "./spinner.ts";
 
 const HEAD_BYTES = 64 * 1024;
 const TAIL_BYTES = 256 * 1024;
@@ -137,6 +138,16 @@ export class ClaudeCodeSource implements AgentSource {
       totalItems: parser.items.length,
       usage: parser.usage,
     };
+  }
+
+  async activeTask(projectId: string, sessionId: string): Promise<string | undefined> {
+    if (!isSafeSegment(projectId) || !isSafeSegment(sessionId)) return undefined;
+    const parsed = await this.parse(join(this.root, projectId, `${sessionId}.jsonl`), this.parses);
+    return parsed?.parser.activeTask;
+  }
+
+  spinnerVerbs(cwd: string): Promise<readonly string[]> {
+    return spinnerVerbs(cwd);
   }
 
   async listAgents(projectId: string, sessionId: string): Promise<AgentTask[] | null> {

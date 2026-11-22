@@ -163,6 +163,17 @@ export interface LiveSession {
   stopReason?: string;
   /** Контекст по данным агента (ACP usage_update): занято и размер окна, в токенах. */
   context?: { used: number; size: number };
+  /**
+   * Подпись идущего хода, как у спиннера Claude Code, по-английски: «Compacting…»,
+   * activeForm текущей задачи агента («Running tests») или глагол хода («Cogitating…»).
+   * Есть только пока ход идёт; глагол не меняется в пределах хода.
+   */
+  activity?: string;
+  /**
+   * Вероятное следующее сообщение человека (prompt suggestion Claude Code): агент
+   * предсказывает его после хода. Стирается новым сообщением.
+   */
+  suggestion?: string;
   conductor?: boolean;
   parentId?: string;
   parentProjectId?: string;

@@ -241,7 +241,7 @@ function Row(props: {
       title={props.tooltip ?? props.title}
     >
       <span class="mark">
-        <StatusDot state={props.state} />
+        <StatusDot state={props.state} sessionId={props.sessionId} />
       </span>
       <span class="text">
         <span class="title">{props.title}</span>

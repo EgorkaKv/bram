@@ -1318,6 +1318,16 @@ details.msg-system > summary {
 .composer textarea:disabled {
   opacity: 0.6;
 }
+/* Подсказка ответа (prompt suggestion): серый «призрак» в пустом поле, Tab подставляет. */
+.composer textarea.suggested::placeholder {
+  color: var(--text-dim);
+  opacity: 1;
+}
+.composer-hint {
+  color: var(--text-dim);
+  font-size: 11px;
+  white-space: nowrap;
+}
 .composer-error {
   padding: 8px 12px 0;
 }

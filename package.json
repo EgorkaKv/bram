@@ -24,5 +24,8 @@
     "eslint-plugin-solid": "^0.20.0",
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.35.0"
+  },
+  "patchedDependencies": {
+    "@agentclientprotocol/claude-agent-acp@0.108.1": "patches/@agentclientprotocol%2Fclaude-agent-acp@0.108.1.patch"
   }
 }

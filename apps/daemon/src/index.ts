@@ -378,7 +378,10 @@ const server = Bun.serve({
   },
 });
 
-registry.watch(publish);
+registry.watch((event) => {
+  sessions.onSourceEvent(event);
+  publish(event);
+});
 hosts.start();
 setInterval(() => publish({ type: "heartbeat" }), HEARTBEAT_MS);
 

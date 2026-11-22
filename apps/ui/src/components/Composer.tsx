@@ -15,6 +15,8 @@ const MAX_HEIGHT_SHARE = 0.5;
  * Enter — отправить, Shift+Enter — новая строка. Пока onSend не завершён, поле заблокировано.
  * Картинки — вставкой из буфера (Ctrl+V) или перетаскиванием файлов.
  * draftKey — ключ черновика: текст и картинки переживают уход из чата, текст — и перезагрузку.
+ * suggestion — вероятный следующий ответ человека (prompt suggestion Claude Code): в пустом
+ * поле виден серым вместо плейсхолдера, Tab подставляет его, Esc или начало ввода прячет.
  */
 export function Composer(props: {
   placeholder: string;
@@ -23,6 +25,7 @@ export function Composer(props: {
   onStop?: () => void;
   autofocus?: boolean;
   draftKey?: string;
+  suggestion?: string;
   children?: JSX.Element;
 }) {
   const [text, setText] = createSignal("");
@@ -31,6 +34,12 @@ export function Composer(props: {
   const [error, setError] = createSignal<string>();
   const [dropping, setDropping] = createSignal(false);
   let textarea: HTMLTextAreaElement | undefined;
+  /** Подсказка, которую человек уже отверг (Esc или начал печатать своё). */
+  const [dismissed, setDismissed] = createSignal<string>();
+  const ghost = () => {
+    const s = props.suggestion;
+    return s && s !== dismissed() && !text() && !images().length ? s : undefined;
+  };
 
   // Черновик: подхватываем при монтировании и при смене ключа.
   createEffect(
@@ -58,7 +67,7 @@ export function Composer(props: {
     el.style.height = `${Math.min(full, cap)}px`;
     el.style.overflowY = full > cap ? "auto" : "hidden";
   };
-  createEffect(on(text, () => resize()));
+  createEffect(on([text, ghost], () => resize()));
   onMount(() => {
     const chat = textarea?.closest(".chat");
     if (!chat) return;
@@ -165,10 +174,13 @@ export function Composer(props: {
           if (props.autofocus) queueMicrotask(() => el.focus());
         }}
         rows={2}
-        placeholder={props.placeholder}
+        placeholder={ghost() ?? props.placeholder}
+        classList={{ suggested: !!ghost() }}
+        title={ghost() ? "Tab — подставить подсказку, Esc — скрыть" : undefined}
         value={text()}
         disabled={sending()}
         onInput={(e) => {
+          if (e.currentTarget.value) setDismissed(props.suggestion);
           setText(e.currentTarget.value);
           persist();
         }}
@@ -184,6 +196,21 @@ export function Composer(props: {
           void addFiles(files);
         }}
         onKeyDown={(e) => {
+          const hint = ghost();
+          if (hint && e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.altKey) {
+            // Подставить как обычный текст: дальше его можно править или отправить Enter.
+            e.preventDefault();
+            setText(hint);
+            persist();
+            const el = e.currentTarget;
+            queueMicrotask(() => el.setSelectionRange(hint.length, hint.length));
+            return;
+          }
+          if (hint && e.key === "Escape") {
+            e.preventDefault(); // не уходить на пульт: Esc здесь только прячет подсказку
+            setDismissed(hint);
+            return;
+          }
           if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
             e.preventDefault();
             void send();
@@ -193,6 +220,9 @@ export function Composer(props: {
       <div class="composer-bar">
         {props.children}
         <span class="grow" />
+        <Show when={ghost()}>
+          <span class="composer-hint">Tab — подставить подсказку</span>
+        </Show>
         <Show when={props.busy && props.onStop}>
           <button class="send stop" onClick={() => props.onStop?.()} title="Прервать текущий ход агента">
             ■

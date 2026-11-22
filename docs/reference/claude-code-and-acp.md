@@ -93,3 +93,56 @@ request `get_usage` SDK: 5 ч, неделя, неделя по моделям, e
 
 **Закрытие сессии.** `sessionCapabilities.close` → `session/close` завершает процесс
 `claude.exe` сессии (~200–260 МБ); следующий prompt — через `session/resume`.
+
+## Подписи статуса и подсказка ответа (проверено 2026-11-22, Claude Code 2.1.326, адаптер 0.108.1)
+
+**Подпись спиннера CLI** выбирается так: системная подпись (сжатие — «Compacting…») →
+`activeForm` (иначе `subject`/`content`) первой задачи `in_progress` из TodoWrite или
+TaskCreate/TaskUpdate → случайный глагол, один на ход → `"Working"`. Глаголы — массив
+из 187 слов в claude.exe («Accomplishing» … «Zigzagging»), рядом с функцией, которая
+читает настройку:
+
+```json
+"spinnerVerbs": { "mode": "append" | "replace", "verbs": ["..."] }
+```
+
+`replace` с пустым `verbs` = список по умолчанию, `append` дописывает к нему. Bram берёт
+объект с наивысшим приоритетом: `<cwd>/.claude/settings.local.json` >
+`<cwd>/.claude/settings.json` > `~/.claude/settings.json` (проверено: local побеждает
+project). Итог хода CLI пишет в прошедшем времени (Baked, Brewed, Churned, Cogitated,
+Cooked, Crunched, Sautéed, Worked) — в Bram не используем.
+
+- Bram: список — `apps/daemon/src/sources/claude-code/spinner.ts`; подпись считает демон
+  (`LiveSession.activity`, session-manager): задача — из лога (TodoWrite целиком,
+  TaskCreate → id из `toolUseResult.task.id`, TaskUpdate по `taskId`), сжатие — ACP
+  `tool_call` с `_meta.claudeCode.toolName === "compact"` (так адаптер показывает
+  компакцию клиентам без `session.compaction` в capabilities).
+- **TodoWrite у Opus 5.x выключен**: CLI даёт todo-инструменты только старым моделям
+  (sonnet-4-x, haiku-4-5 и т.п.) или при `CLAUDE_CODE_ENABLE_TODO_TOOLS=true`. Проверено
+  на haiku-4-5: подпись шла «Waiting a bit» → «Counting files» → снова глагол. Путь
+  TaskCreate/TaskUpdate по живой сессии не проверен (в логах автора их нет).
+
+**Подсказка ответа (prompt suggestion).** После `result` CLI делает форк-запрос к модели
+и шлёт в поток SDK `{type: "prompt_suggestion", suggestion}` — максимум одно за ход.
+Адаптер всегда включает `promptSuggestions: true`, но объект `PromptSuggestions` создаёт
+только для клиентов JetBrains AIR; остальным сообщение молча отбрасывается. Формат для
+клиента: `session_info_update` с `_meta.promptSuggestions = { suggestions: [{ text }] }`,
+пустой список — стереть (при новом prompt клиента и при `conversation_reset`); одинаковый
+текст повторно не шлётся.
+
+- **Наш патч** (`patches/@agentclientprotocol%2Fclaude-agent-acp@0.108.1.patch`,
+  `patchedDependencies` в корневом package.json): `promptSuggestions: new PromptSuggestions()`
+  без условия `air.client`. Больше AIR-логики это не включает: `publishPromptSuggestion`
+  шлёт обычный `session_info_update`, `ChangedMetaClient` для не-AIR пропускает `_meta`
+  как есть. При обновлении адаптера патч нужно перегенерировать (`bun patch …`).
+- CLI часто **не предлагает** ничего: в первых ходах (< 2 ответов ассистента), после
+  ошибки API, в plan mode, при rate-limit warning, при холодном кеше, и — главное — у
+  «опытных» пользователей после неиспользованной подсказки генерирует её лишь на каждом
+  10-м подходящем ходу (`unused_streak`), а без признаков присутствия человека после
+  8 ходов — только на ходах-степенях двойки. `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=true`
+  в окружении адаптера снимает эти ограничения (так проверяли: подсказка после каждого
+  хода). `env` из проектного `.claude/settings.json` на это не повлиял. Отключить:
+  `promptSuggestionEnabled: false` в settings.json или env `=false`.
+- Bram: демон держит последнюю подсказку в `LiveSession.suggestion` (событие
+  `live-changed`), стирает при новом сообщении; Composer показывает её плейсхолдером,
+  Tab подставляет, Esc или ввод прячут.

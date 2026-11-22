@@ -29,7 +29,20 @@ interface Entry {
   lastInputFrom?: InputOrigin;
   /** Сколько ходов завершилось: отличает «снова idle» от «всё ещё тот же idle». */
   turnsDone: number;
+  /** Глаголы для подписи хода (настройки агента для папки сессии). */
+  verbs?: readonly string[];
+  /** Глагол текущего хода: выбирается раз в ход, чтобы подпись не мигала. */
+  verb?: string;
+  /** Текущая задача агента по его списку задач (из лога). */
+  task?: string;
+  /** Номер запроса задачи: ответ на устаревший запрос не затирает свежий. */
+  taskSeq: number;
+  /** toolCallId идущего сжатия контекста. */
+  compacting?: string;
 }
+
+/** Подпись, когда глагола нет; как у Claude Code. */
+const FALLBACK_VERB = "Working";
 
 export type InputOrigin = "human" | "conductor";
 
@@ -171,6 +184,7 @@ export class SessionManager {
     for (const [configId, value] of Object.entries(req.config ?? {})) {
       await this.setConfig(res.sessionId, configId, value);
     }
+    await this.loadVerbs(entry);
     this.runPrompt(entry, prompt, opts.origin ?? "human");
     return { sessionId: entry.live.sessionId, projectId: entry.live.projectId };
   }
@@ -186,6 +200,7 @@ export class SessionManager {
     const prompt = buildPrompt(text, images, "Пустое сообщение");
     const entry = this.sessions.get(sessionId) ?? (await this.attach(projectId, sessionId));
     if (images?.length) await this.requireImages(entry.live.agent);
+    await this.loadVerbs(entry);
     this.runPrompt(entry, prompt, origin);
   }
 
@@ -238,6 +253,13 @@ export class SessionManager {
     this.resolvePermission(id, optionId);
   }
 
+  /** События источников (изменился лог): у работающей сессии могла смениться текущая задача. */
+  onSourceEvent(event: ServerEvent): void {
+    if (event.type !== "session-changed") return;
+    const entry = this.sessions.get(event.sessionId);
+    if (entry && entry.inflight > 0) void this.refreshTask(entry);
+  }
+
   dispose(): void {
     this.processes.forEach((p) => p.dispose());
   }
@@ -266,7 +288,7 @@ export class SessionManager {
     const parent = this.hooks.parentOf(live.sessionId);
     if (parent) Object.assign(live, parent);
     if (this.hooks.isConductor(live.sessionId)) live.conductor = true;
-    const entry: Entry = { live, inflight: 0, turnsDone: 0 };
+    const entry: Entry = { live, inflight: 0, turnsDone: 0, taskSeq: 0 };
     this.sessions.set(live.sessionId, entry);
     this.changed(entry);
     return entry;
@@ -298,11 +320,21 @@ export class SessionManager {
   }
 
   private runPrompt(entry: Entry, prompt: acp.ContentBlock[], origin: InputOrigin): void {
+    if (entry.inflight === 0) {
+      // Новый ход: новый глагол (как у Claude Code — один на ход).
+      const verbs = entry.verbs ?? [];
+      entry.verb = verbs[Math.floor(Math.random() * verbs.length)];
+    }
     entry.inflight++;
     entry.lastInputFrom = origin;
     entry.live.error = undefined;
     entry.live.stopReason = undefined;
+    // Подсказка предсказывала это сообщение — она потрачена (адаптер тоже её сотрёт).
+    const hadSuggestion = entry.live.suggestion !== undefined;
+    entry.live.suggestion = undefined;
+    if (entry.live.status === "running" && hadSuggestion) this.changed(entry);
     this.setStatus(entry, "running");
+    void this.refreshTask(entry);
     void this.process(entry.live.agent)
       .agent()
       .then((ctx) =>
@@ -318,6 +350,7 @@ export class SessionManager {
         entry.inflight = Math.max(0, entry.inflight - 1);
         entry.turnsDone++;
         if (entry.inflight === 0) {
+          entry.compacting = undefined;
           // Статус меняем всегда через changed: stopReason мог обновиться и без смены статуса.
           entry.live.status = entry.live.error ? "error" : "idle";
           this.changed(entry);
@@ -337,6 +370,30 @@ export class SessionManager {
       if (prev?.used === update.used && prev.size === update.size) return;
       entry.live.context = { used: update.used, size: update.size };
       this.changed(entry);
+    } else if (update.sessionUpdate === "session_info_update") {
+      // Подсказка следующего сообщения: `_meta.promptSuggestions = { suggestions: [{ text }] }`,
+      // пустой список — стереть. Адаптер шлёт её только с нашим патчем (patches/).
+      const raw = (update._meta as Record<string, unknown> | null | undefined)?.promptSuggestions;
+      if (!raw || typeof raw !== "object") return;
+      const list = (raw as { suggestions?: unknown }).suggestions;
+      const text = Array.isArray(list)
+        ? list
+            .map((s) => (s && typeof s === "object" ? (s as { text?: unknown }).text : undefined))
+            .find((t): t is string => typeof t === "string" && t.trim() !== "")
+        : undefined;
+      if (text === entry.live.suggestion) return;
+      entry.live.suggestion = text;
+      this.changed(entry);
+    } else if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
+      // Сжатие контекста адаптер показывает вызовом инструмента с _meta.claudeCode.toolName = "compact".
+      const meta = (update._meta as { claudeCode?: { toolName?: unknown } } | null | undefined)?.claudeCode;
+      if (update.sessionUpdate === "tool_call" && meta?.toolName === "compact" && update.status === "in_progress") {
+        entry.compacting = update.toolCallId;
+        this.changed(entry);
+      } else if (entry.compacting === update.toolCallId && (update.status === "completed" || update.status === "failed")) {
+        entry.compacting = undefined;
+        this.changed(entry);
+      }
     } else if (update.sessionUpdate === "current_mode_update") {
       const mode = entry.live.config.find((c) => c.category === "mode" || c.id === "mode");
       if (mode) {
@@ -406,8 +463,32 @@ export class SessionManager {
   }
 
   private changed(entry: Entry): void {
+    entry.live.activity = entry.inflight > 0 ? activityOf(entry) : undefined;
     this.emit({ type: "live-changed", session: entry.live });
   }
+
+  /** Глаголы спиннера из настроек агента; ошибка чтения — глаголы по умолчанию источника. */
+  private async loadVerbs(entry: Entry): Promise<void> {
+    const source = this.registry.source(entry.live.agent);
+    entry.verbs = (await source?.spinnerVerbs?.(entry.live.cwd).catch(() => undefined)) ?? entry.verbs;
+  }
+
+  private async refreshTask(entry: Entry): Promise<void> {
+    const source = this.registry.source(entry.live.agent);
+    if (!source?.activeTask) return;
+    const seq = ++entry.taskSeq;
+    const task = await source.activeTask(entry.live.projectId, entry.live.sessionId).catch(() => undefined);
+    if (seq !== entry.taskSeq || task === entry.task) return;
+    entry.task = task;
+    if (entry.inflight > 0) this.changed(entry);
+  }
+}
+
+/** Порядок как у спиннера Claude Code: системная подпись → текущая задача → глагол хода. */
+function activityOf(entry: Entry): string {
+  if (entry.compacting) return "Compacting…";
+  if (entry.task) return entry.task;
+  return `${entry.verb ?? FALLBACK_VERB}…`;
 }
 
 function normalizeConfig(options: acp.SessionConfigOption[] | null | undefined): ConfigOption[] {

@@ -59,7 +59,7 @@ export function stateLine(sessionId: string, fallback?: string): string {
   if (s?.error) return s.error;
   const item = inboxFor(sessionId)[0];
   if (item?.preview) return item.preview.replace(/\s+/g, " ");
-  if (s?.status === "running") return "Работает…";
+  if (s?.status === "running") return s.activity ?? "Работает…";
   if (s?.status === "starting") return "Подключается…";
   return fallback?.replace(/\s+/g, " ") ?? "";
 }

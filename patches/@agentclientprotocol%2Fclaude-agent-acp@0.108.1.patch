@@ -1,0 +1,16 @@
+diff --git a/dist/v1/acp-agent.js b/dist/v1/acp-agent.js
+index 14af49910f914c76850858515ab05c292daf8cb9..751550e7e9179ac20d90e79734269570c9a04d81 100644
+--- a/dist/v1/acp-agent.js
++++ b/dist/v1/acp-agent.js
+@@ -8048,9 +8048,8 @@ export class ClaudeAcpAgent {
+                 claudeSubscriptionGuard,
+                 accountKind: fromAccountInfo(initializationResult.account, settingsManager.getApiKeyHelper(configuredSettingsObject))?.kind,
+                 fileChangeReporter,
+-                ...(this.toolCallCapabilities.air.client
+-                    ? { promptSuggestions: new PromptSuggestions() }
+-                    : {}),
++                // Bram: prompt suggestions for every client, not only JetBrains AIR.
++                promptSuggestions: new PromptSuggestions(),
+             };
+             const registered = this.sessions[sessionId];
+             registered.idleCompaction = new IdleCompaction({

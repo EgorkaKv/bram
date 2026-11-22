@@ -33,6 +33,13 @@ export interface AgentSource {
     opts: { limit: number },
   ): Promise<AgentTaskDetail | null>;
   /**
+   * Чем агент занят по его собственному списку задач (у Claude Code — activeForm
+   * задачи in_progress из TodoWrite/TaskUpdate). Подпись работающей сессии. Необязательно.
+   */
+  activeTask?(projectId: string, sessionId: string): Promise<string | undefined>;
+  /** Глаголы для подписи хода («Cogitating…») с учётом настроек агента для папки cwd. */
+  spinnerVerbs?(cwd: string): Promise<readonly string[]>;
+  /**
    * cwd проекта ровно в том виде, в каком его записал агент. Именно его нужно
    * передавать агенту при запуске/возобновлении, иначе лог уедет в другую папку
    * (Claude Code различает даже регистр буквы диска).
