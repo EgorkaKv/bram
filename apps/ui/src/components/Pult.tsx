@@ -8,11 +8,13 @@ import { ATTENTION, stateLine, stateOf } from "../state.ts";
 import { ago } from "../time.ts";
 import { loadSessionTitles, projectName, sessionTitle } from "../titles.ts";
 import { drop, hideProject, isConductor, take, useChildren, useProjectSessions, workingProjects } from "../workspace.ts";
+import { HistoryButton } from "./HistoryButton.tsx";
 import { HostBadges } from "./HostBadges.tsx";
 import { ProjectChoices } from "./ProjectChoices.tsx";
 import { PermissionCard } from "./PermissionCard.tsx";
 import { Counters } from "./StatusBar.tsx";
 import { StatusDot } from "./StatusDot.tsx";
+import { UnloadButton } from "./UnloadButton.tsx";
 
 const HISTORY_PREVIEW = 30;
 
@@ -153,6 +155,9 @@ function Column(props: { projectId: string; onOpen: OpenFn }) {
   const [text, setText] = createSignal("");
   const [startError, setStartError] = createSignal<string>();
   const [showAll, setShowAll] = createSignal(false);
+  /** История: по часам в заголовке; пока не трогали — открыта, если рабочих сессий нет. */
+  const [historyToggled, setHistoryToggled] = createSignal<boolean>();
+  const historyOpen = () => historyToggled() ?? !working().length;
 
   const sorted = createMemo(() =>
     [...working()].sort(
@@ -183,6 +188,13 @@ function Column(props: { projectId: string; onOpen: OpenFn }) {
       <header class="col-head">
         <span class="col-name">{projectName(props.projectId)}</span>
         <span class="grow" />
+        <Show when={history().length}>
+          <HistoryButton
+            open={historyOpen()}
+            count={history().length}
+            onToggle={() => setHistoryToggled(!historyOpen())}
+          />
+        </Show>
         <button class="icon hover-only" title="Новая сессия" onClick={() => setComposing(!composing())}>
           +
         </button>
@@ -225,9 +237,8 @@ function Column(props: { projectId: string; onOpen: OpenFn }) {
         <For each={sorted()}>
           {(w) => <Card entry={w.entry} summary={w.summary} onOpen={props.onOpen} />}
         </For>
-        <Show when={history().length}>
-          <details class="col-history" open={!working().length}>
-            <summary>История · {history().length}</summary>
+        <Show when={history().length && historyOpen()}>
+          <div class="col-history">
             <For each={shownHistory()}>
               {(s) => (
                 <div
@@ -239,6 +250,7 @@ function Column(props: { projectId: string; onOpen: OpenFn }) {
                     <StatusDot state={stateOf(s.id, s.updatedAt)} />
                   </span>
                   <span class="title">{s.title}</span>
+                  <UnloadButton sessionId={s.id} class="icon hover-only take" />
                   <button
                     class="icon hover-only take"
                     title="Взять в работу: сессия попадёт в рабочий набор"
@@ -258,7 +270,7 @@ function Column(props: { projectId: string; onOpen: OpenFn }) {
                 ещё {history().length - HISTORY_PREVIEW}
               </button>
             </Show>
-          </details>
+          </div>
         </Show>
       </div>
     </div>
@@ -281,6 +293,7 @@ function Card(props: { entry: WorkingEntry; summary?: SessionSummary; onOpen: Op
         </span>
         <span class="title">{props.summary?.title ?? sessionTitle(id()) ?? "Новая сессия"}</span>
         <span class="time">{ago(props.summary?.updatedAt ?? props.entry.addedAt)}</span>
+        <UnloadButton sessionId={id()} class="icon hover-only take" />
         <button
           class="icon hover-only"
           title="Убрать из рабочего набора (останется в истории)"
@@ -332,7 +345,7 @@ function AddColumn(props: { onOpen: OpenFn }) {
         <input
           class="filter"
           ref={(el) => queueMicrotask(() => el.focus())}
-          placeholder="Фильтр…"
+          placeholder="Фильтр или путь к папке…"
           value={filter()}
           onInput={(e) => setFilter(e.currentTarget.value)}
         />

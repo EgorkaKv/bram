@@ -112,6 +112,7 @@ export class ClaudeCodeSource implements AgentSource {
       summary,
       items: parser.items.slice(-opts.limit),
       totalItems: parser.items.length,
+      usage: parser.usage,
     };
   }
 

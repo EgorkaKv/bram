@@ -49,6 +49,11 @@ export function setProjectName(projectId: string, name: string): void {
   if (!titles.projects[projectId]) setTitles("projects", projectId, name);
 }
 
+/** Свежий список сессий проекта, загруженный кем-то ещё, — обновить заголовки. */
+export function rememberSessionTitles(list: { id: string; title?: string }[]): void {
+  for (const s of list) if (s.title) setTitles("sessions", s.id, s.title);
+}
+
 export function sessionTitle(sessionId: string): string | undefined {
   return titles.sessions[sessionId];
 }

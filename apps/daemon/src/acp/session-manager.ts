@@ -8,10 +8,12 @@ import type {
   LiveState,
   LiveStatus,
   PermissionRequest,
+  PromptImage,
   ServerEvent,
   StartSessionRequest,
   StartSessionResponse,
 } from "@bram/protocol";
+import { MAX_PROMPT_IMAGE_BASE64, MAX_PROMPT_IMAGES, PROMPT_IMAGE_TYPES } from "@bram/protocol";
 import { HttpError } from "../http.ts";
 import type { SourceRegistry } from "../sources/registry.ts";
 import { AcpAgentProcess } from "./agent-process.ts";
@@ -129,7 +131,7 @@ export class SessionManager {
     req: StartSessionRequest,
     opts: { origin?: InputOrigin; beforeTrack?: (sessionId: string, projectId: string) => void } = {},
   ): Promise<StartSessionResponse> {
-    if (!req.prompt?.trim()) throw new HttpError(400, "Пустой промпт");
+    const prompt = buildPrompt(req.prompt, req.images, "Пустой промпт");
 
     let agent: AgentKind;
     let cwd: string;
@@ -151,6 +153,7 @@ export class SessionManager {
     const source = this.registry.source(agent);
     if (!source) throw new HttpError(400, `Агент ${agent} не поддерживается`);
     const ctx = await this.process(agent).agent();
+    if (req.images?.length) await this.requireImages(agent);
     const mcp = this.hooks.mcpServers({ conductor: req.conductor === true });
     const res = await ctx.request("session/new", { cwd, mcpServers: mcp.servers, _meta: mcp.meta });
     mcp.bind(res.sessionId);
@@ -168,15 +171,22 @@ export class SessionManager {
     for (const [configId, value] of Object.entries(req.config ?? {})) {
       await this.setConfig(res.sessionId, configId, value);
     }
-    this.runPrompt(entry, req.prompt, opts.origin ?? "human");
+    this.runPrompt(entry, prompt, opts.origin ?? "human");
     return { sessionId: entry.live.sessionId, projectId: entry.live.projectId };
   }
 
   /** Сообщение в сессию. Незнакомую сессию сначала возобновляет из истории. */
-  async send(projectId: string, sessionId: string, text: string, origin: InputOrigin = "human"): Promise<void> {
-    if (!text?.trim()) throw new HttpError(400, "Пустое сообщение");
+  async send(
+    projectId: string,
+    sessionId: string,
+    text: string,
+    origin: InputOrigin = "human",
+    images?: PromptImage[],
+  ): Promise<void> {
+    const prompt = buildPrompt(text, images, "Пустое сообщение");
     const entry = this.sessions.get(sessionId) ?? (await this.attach(projectId, sessionId));
-    this.runPrompt(entry, text, origin);
+    if (images?.length) await this.requireImages(entry.live.agent);
+    this.runPrompt(entry, prompt, origin);
   }
 
   /** Стоп. Стоп дирижёра останавливает и всё его дерево. */
@@ -191,6 +201,24 @@ export class SessionManager {
     }
     const ctx = await this.process(entry.live.agent).agent();
     await ctx.notify("session/cancel", { sessionId });
+  }
+
+  /**
+   * Выгрузить сессию: у Claude Code каждая подключённая сессия — отдельный процесс
+   * claude (~200 МБ), который живёт, пока сессию не закроют (session/close). История
+   * остаётся в логе; следующее сообщение возобновит сессию заново (session/resume).
+   * Работающую или ждущую разрешения сессию не трогаем — сначала «Стоп».
+   */
+  async close(sessionId: string): Promise<void> {
+    const entry = this.require(sessionId);
+    const waiting = [...this.permissions.values()].some((p) => p.request.sessionId === sessionId);
+    if (entry.inflight > 0 || waiting || entry.live.status === "starting") {
+      throw new HttpError(409, "Сессия работает: сначала остановите её");
+    }
+    const ctx = await this.process(entry.live.agent).agent();
+    await ctx.request("session/close", { sessionId });
+    this.sessions.delete(sessionId);
+    this.emit({ type: "live-removed", sessionId });
   }
 
   async setConfig(sessionId: string, configId: string, value: string): Promise<void> {
@@ -220,6 +248,12 @@ export class SessionManager {
     const p = this.processes.get(agent);
     if (!p) throw new HttpError(400, `Нет способа запустить агента ${agent}`);
     return p;
+  }
+
+  private async requireImages(agent: AgentKind): Promise<void> {
+    if (!(await this.process(agent).capabilities())?.promptCapabilities?.image) {
+      throw new HttpError(400, `Агент ${agent} не принимает картинки`);
+    }
   }
 
   private require(sessionId: string): Entry {
@@ -263,7 +297,7 @@ export class SessionManager {
     }
   }
 
-  private runPrompt(entry: Entry, text: string, origin: InputOrigin): void {
+  private runPrompt(entry: Entry, prompt: acp.ContentBlock[], origin: InputOrigin): void {
     entry.inflight++;
     entry.lastInputFrom = origin;
     entry.live.error = undefined;
@@ -272,7 +306,7 @@ export class SessionManager {
     void this.process(entry.live.agent)
       .agent()
       .then((ctx) =>
-        ctx.request("session/prompt", { sessionId: entry.live.sessionId, prompt: [{ type: "text", text }] }),
+        ctx.request("session/prompt", { sessionId: entry.live.sessionId, prompt }),
       )
       .then((res) => {
         entry.live.stopReason = res.stopReason;
@@ -297,6 +331,11 @@ export class SessionManager {
     const update = n.update;
     if (update.sessionUpdate === "config_option_update") {
       entry.live.config = normalizeConfig(update.configOptions);
+      this.changed(entry);
+    } else if (update.sessionUpdate === "usage_update") {
+      const prev = entry.live.context;
+      if (prev?.used === update.used && prev.size === update.size) return;
+      entry.live.context = { used: update.used, size: update.size };
       this.changed(entry);
     } else if (update.sessionUpdate === "current_mode_update") {
       const mode = entry.live.config.find((c) => c.category === "mode" || c.id === "mode");
@@ -394,4 +433,27 @@ function truncate(s: string): string {
 function errorMessage(err: unknown): string {
   if (err && typeof err === "object" && "message" in err) return String((err as { message: unknown }).message);
   return String(err);
+}
+
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+
+/** Текст и картинки → блоки ACP-промпта. Картинки идут перед текстом, как в Claude Code. */
+function buildPrompt(text: string | undefined, images: PromptImage[] | undefined, emptyError: string): acp.ContentBlock[] {
+  const list = images ?? [];
+  if (!Array.isArray(list)) throw new HttpError(400, "images должен быть массивом");
+  if (list.length > MAX_PROMPT_IMAGES) throw new HttpError(400, `Не больше ${MAX_PROMPT_IMAGES} картинок в сообщении`);
+  const blocks: acp.ContentBlock[] = list.map((img, i) => {
+    if (!img || typeof img.data !== "string" || !(PROMPT_IMAGE_TYPES as readonly string[]).includes(img.mimeType)) {
+      throw new HttpError(400, `Картинка ${i + 1}: поддерживаются PNG, JPEG, GIF и WebP`);
+    }
+    if (img.data.length > MAX_PROMPT_IMAGE_BASE64) {
+      const mb = (MAX_PROMPT_IMAGE_BASE64 / 1024 / 1024).toFixed(0);
+      throw new HttpError(413, `Картинка ${i + 1} слишком большая: предел ${mb} МБ в base64`);
+    }
+    if (!img.data || !BASE64.test(img.data)) throw new HttpError(400, `Картинка ${i + 1}: некорректный base64`);
+    return { type: "image", data: img.data, mimeType: img.mimeType };
+  });
+  if (typeof text === "string" && text.trim()) blocks.push({ type: "text", text });
+  if (!blocks.length) throw new HttpError(400, emptyError);
+  return blocks;
 }

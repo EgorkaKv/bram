@@ -1,3 +1,4 @@
+import type { PromptImage } from "@bram/protocol";
 import { createSignal, For, Show } from "solid-js";
 import { api } from "../api.ts";
 import { hostOfProject, hostName, isOffline } from "../hosts.ts";
@@ -32,12 +33,13 @@ export function NewSessionView(props: {
   const [mode, setMode] = createSignal(localStorage.getItem(MODE_KEY) ?? "");
   const [conductor, setConductor] = createSignal(localStorage.getItem(CONDUCTOR_KEY) === "1");
 
-  const start = async (prompt: string) => {
+  const start = async (prompt: string, images: PromptImage[]) => {
     if (isOffline(props.projectId)) throw new Error(`${hostName(hostOfProject(props.projectId)!)} недоступна`);
     const res = await api.startSession(
       {
         ...(props.cwd ? { cwd: props.cwd } : { projectId: props.projectId }),
         prompt,
+        images: images.length ? images : undefined,
         config: mode() ? { mode: mode() } : undefined,
         conductor: conductor() || undefined,
       },
@@ -63,7 +65,12 @@ export function NewSessionView(props: {
         </div>
       </header>
       <div class="new-session">
-        <Composer placeholder="Что сделать? Enter — запустить агента" onSend={start} autofocus>
+        <Composer
+          placeholder="Что сделать? Enter — запустить агента"
+          onSend={start}
+          autofocus
+          draftKey={`new:${props.projectId}:${props.cwd ?? ""}`}
+        >
           <label class="select" title="Режим разрешений">
             <select
               value={mode()}

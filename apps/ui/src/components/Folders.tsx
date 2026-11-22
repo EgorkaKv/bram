@@ -7,9 +7,11 @@ import { ATTENTION, isUrgent, stateOf, type UiState } from "../state.ts";
 import { ago } from "../time.ts";
 import { projectName, sessionTitle } from "../titles.ts";
 import { drop, hideProject, isConductor, take, useChildren, useProjectSessions, workingProjects } from "../workspace.ts";
+import { HistoryButton } from "./HistoryButton.tsx";
 import { HostBadges } from "./HostBadges.tsx";
 import { ProjectChoices } from "./ProjectChoices.tsx";
 import { StatusDot } from "./StatusDot.tsx";
+import { UnloadButton } from "./UnloadButton.tsx";
 
 const RAIL_KEY = "bram.rail";
 const FOLDERS_KEY = "bram.folders";
@@ -17,7 +19,7 @@ const HISTORY_PREVIEW = 30;
 
 /**
  * Панель папок (вариант A песочницы) в режиме сессии: проекты с рабочими сессиями —
- * папки, внутри дерево (дирижёр → суб-сессии), «История» — вложенная папка.
+ * папки, внутри дерево (дирижёр → суб-сессии), история — по часам в строке проекта.
  * Все строки на одной сетке: метка состояния — заголовок — время. Сворачивается в полоску.
  */
 export function Folders(props: { openIds: string[]; onOpen: OpenFn; onHome: () => void }) {
@@ -126,6 +128,13 @@ function Folder(props: {
   const [showAll, setShowAll] = createSignal(false);
   const hkey = () => `h:${props.projectId}`;
   const historyOpen = () => props.expanded[hkey()] ?? !working().length;
+  /** Часы: в свёрнутой папке — раскрыть её с историей, иначе показать / скрыть историю. */
+  const toggleHistory = () => {
+    if (!props.open) {
+      props.onToggle();
+      props.onExpand(hkey(), true);
+    } else props.onExpand(hkey(), !historyOpen());
+  };
 
   const sorted = createMemo(() =>
     [...working()].sort(
@@ -147,6 +156,9 @@ function Folder(props: {
           <span class="group-name">{projectName(props.projectId)}</span>
         </button>
         <Show when={!props.open && props.urgent}>{(st) => <StatusDot state={st()} />}</Show>
+        <Show when={history().length}>
+          <HistoryButton open={props.open && historyOpen()} count={history().length} onToggle={toggleHistory} />
+        </Show>
         <button
           class="icon hover-only"
           title="Новая сессия"
@@ -175,31 +187,20 @@ function Folder(props: {
             />
           )}
         </For>
-        <Show when={history().length}>
-          <button class="row muted-row" onClick={() => props.onExpand(hkey(), !historyOpen())}>
-            <span class="mark">
-              <span class="chev" classList={{ open: historyOpen() }}>
-                ›
-              </span>
-            </span>
-            <span class="text">
-              <span class="title">История</span>
-            </span>
-            <span class="time">{history().length}</span>
-          </button>
-          <Show when={historyOpen()}>
+        <Show when={history().length && historyOpen()}>
+          <div class="history-list">
             <For each={showAll() ? history() : history().slice(0, HISTORY_PREVIEW)}>
               {(s) => <HistoryRow s={s} selected={props.openIds.includes(s.id)} onOpen={props.onOpen} />}
             </For>
             <Show when={!showAll() && history().length > HISTORY_PREVIEW}>
-              <button class="row child muted-row" onClick={() => setShowAll(true)}>
+              <button class="row muted-row" onClick={() => setShowAll(true)}>
                 <span class="mark" />
                 <span class="text">
                   <span class="title">ещё {history().length - HISTORY_PREVIEW}</span>
                 </span>
               </button>
             </Show>
-          </Show>
+          </div>
         </Show>
       </Show>
     </div>
@@ -275,6 +276,7 @@ function WorkingTree(props: {
                 {count()} {props.expanded ? "▾" : "▸"}
               </span>
             </Show>
+            <UnloadButton sessionId={id()} class="fold hover-only" />
             <span
               class="fold hover-only"
               title="Убрать из рабочего набора (останется в истории)"
@@ -317,20 +319,22 @@ function HistoryRow(props: { s: SessionSummary; selected: boolean; onOpen: OpenF
       state={stateOf(props.s.id, props.s.updatedAt)}
       selected={props.selected}
       tooltip={props.s.lastPrompt ?? props.s.title}
-      child
       muted
       onClick={(e) => props.onOpen({ projectId: props.s.projectId, sessionId: props.s.id }, e)}
       right={
-        <span
-          class="fold hover-only"
-          title="Взять в работу: сессия попадёт в рабочий набор"
-          onClick={(e) => {
-            e.stopPropagation();
-            void take(props.s.id, props.s.projectId);
-          }}
-        >
-          в работу
-        </span>
+        <>
+          <UnloadButton sessionId={props.s.id} class="fold hover-only" />
+          <span
+            class="fold hover-only"
+            title="Взять в работу: сессия попадёт в рабочий набор"
+            onClick={(e) => {
+              e.stopPropagation();
+              void take(props.s.id, props.s.projectId);
+            }}
+          >
+            в работу
+          </span>
+        </>
       }
     />
   );
@@ -353,7 +357,7 @@ function AddProject(props: { onOpen: OpenFn }) {
           <input
             class="filter"
             ref={(el) => queueMicrotask(() => el.focus())}
-            placeholder="Фильтр…"
+            placeholder="Фильтр или путь к папке…"
             value={filter()}
             onInput={(e) => setFilter(e.currentTarget.value)}
           />

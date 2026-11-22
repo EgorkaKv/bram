@@ -183,6 +183,18 @@ button:disabled {
 .hover-only:focus-visible {
   visibility: visible;
 }
+/* В узких строках дерева скрытые действия не занимают место (иначе «выгрузить» встаёт
+   посреди строки и ловит клик «открыть»): по наведению они встают на место времени. */
+.row > .hover-only {
+  display: none;
+}
+.row:hover > .hover-only,
+.row > .hover-only:focus-visible {
+  display: inline;
+}
+.row:hover > .hover-only ~ .time {
+  display: none;
+}
 
 /* ── Метка состояния (словарь — state.ts) ─── */
 
@@ -211,6 +223,12 @@ button:disabled {
   border: 1.5px solid color-mix(in srgb, var(--text-dim) 30%, transparent);
   border-top-color: var(--text);
   animation: spin 0.9s linear infinite;
+}
+/* Загружена (подключена, ждёт тебя): пустое кольцо — занимает память, можно выгрузить. */
+.dot.loaded {
+  background: transparent;
+  opacity: 0.8;
+  border: 1.5px solid var(--text-dim);
 }
 .dot.awaiting {
   background: var(--amber);
@@ -349,6 +367,17 @@ button:disabled {
 .count.done {
   color: var(--text);
 }
+.loaded-count {
+  color: inherit;
+  font-size: inherit;
+}
+.loaded-count:hover:not(:disabled) {
+  color: var(--text);
+  text-decoration: underline;
+}
+.loaded-count:disabled {
+  cursor: default;
+}
 
 .need-strip {
   flex: none;
@@ -478,20 +507,21 @@ button:disabled {
 .kid-row:hover {
   background: var(--bg-3);
 }
-.col-history {
-  margin-top: 8px;
+/* История проекта (открывается часами в заголовке): отделена от рабочих сессий линией. */
+.col-history,
+.history-list {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--border);
 }
-.col-history > summary {
-  padding: 2px 6px 2px 30px;
-  cursor: pointer;
-  list-style: none;
-  font-size: 12px;
-  color: var(--text-dim);
+.history-btn {
+  opacity: 0.6;
 }
-.col-history > summary::-webkit-details-marker {
-  display: none;
+.history-btn:hover,
+.history-btn.on {
+  opacity: 1;
 }
-.col-history > summary:hover {
+.history-btn.on {
   color: var(--text);
 }
 .hist-row {
@@ -1163,6 +1193,7 @@ button:disabled {
   border: none;
   outline: none;
   resize: none;
+  overflow-y: hidden;
   color: var(--text);
   font: inherit;
 }
@@ -1171,6 +1202,51 @@ button:disabled {
 }
 .composer-error {
   padding: 8px 12px 0;
+}
+.composer.dropping {
+  border-color: var(--claude);
+  border-style: dashed;
+}
+.composer-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px 0;
+}
+.composer-thumb {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg-3);
+}
+.composer-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.composer-thumb-remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgb(0 0 0 / 70%);
+  color: #fff;
+  font-size: 13px;
+  line-height: 1;
+  opacity: 0;
+  transition: opacity 0.1s;
+}
+.composer-thumb:hover .composer-thumb-remove,
+.composer-thumb-remove:focus-visible {
+  opacity: 1;
 }
 .composer-bar {
   display: flex;
@@ -1260,4 +1336,28 @@ button:disabled {
 .handoff-actions {
   display: flex;
   justify-content: flex-end;
+}
+
+/* ── Строка состояния чата: контекст и кеш ── */
+
+.usage-line {
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+  gap: 14px;
+  width: calc(100% - 24px);
+  max-width: 760px;
+  margin: -8px auto 6px;
+  padding: 0 4px;
+  font-size: 11px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: default;
+}
+.usage-line .warn {
+  color: var(--amber);
+}
+.usage-line .dim {
+  opacity: 0.7;
 }

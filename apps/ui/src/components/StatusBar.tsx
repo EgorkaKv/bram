@@ -3,6 +3,7 @@ import type { OpenFn } from "../App.tsx";
 import { live } from "../live.ts";
 import { ATTENTION, isUrgent, stateOf, type UiState } from "../state.ts";
 import { projectName, sessionTitle } from "../titles.ts";
+import { unload, unloadable } from "../workspace.ts";
 import { StatusDot } from "./StatusDot.tsx";
 
 /** Счётчики «что ждёт тебя»: ждут решения / ошибки / готово / в работе. */
@@ -30,7 +31,41 @@ export function Counters() {
         <span class="count done">{done()} готово</span>
       </Show>
       <span class="count">{running()} в работе</span>
+      <Loaded />
     </span>
+  );
+}
+
+/**
+ * «загружено: N» — подключённые сессии. У Claude Code каждая держит свой процесс claude
+ * (~200 МБ), пока её не выгрузят; остальные сессии — только лог на диске.
+ * Клик — выгрузить все, что простаивают.
+ */
+function Loaded() {
+  const total = () => Object.keys(live.sessions).length;
+  const idle = () => unloadable().length;
+  const unloadIdle = () => {
+    const ids = unloadable();
+    if (!ids.length) return;
+    if (!confirm(`Выгрузить простаивающие сессии (${ids.length})? История останется, следующее сообщение подключит сессию снова.`)) return;
+    for (const id of ids) void unload(id);
+  };
+  return (
+    <Show when={total()}>
+      <button
+        class="count loaded-count"
+        disabled={!idle()}
+        onClick={unloadIdle}
+        title={[
+          `Загружено в память: ${total()}, из них простаивают: ${idle()}.`,
+          "Каждая загруженная сессия — отдельный процесс агента (~200 МБ). Остальные — только история на диске.",
+          "Метки: ○ загружена, ждёт тебя · ◌ работает · оранжевая — ждёт решения · красная — ошибка · белая — готово, не открыта · серая — идёт в другом окне · пусто — не загружена.",
+          idle() ? "Клик — выгрузить простаивающие." : "Выгружать нечего: все заняты.",
+        ].join("\n")}
+      >
+        загружено: {total()}
+      </button>
+    </Show>
   );
 }
 

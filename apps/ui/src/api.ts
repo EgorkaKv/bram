@@ -8,6 +8,8 @@ import type {
   InboxItem,
   LiveState,
   ProjectSummary,
+  PromptImage,
+  PromptRequest,
   SessionDetail,
   SessionSummary,
   StartSessionRequest,
@@ -82,6 +84,11 @@ export const api = {
         name: label(host, f.name),
       })),
     ),
+  /** Проверить и запомнить папку по абсолютному пути на хосте; ошибка — если папки нет. */
+  addFolder: async (host: Host, path: string) => {
+    const f = await post<FolderInfo>(host, "/api/folders/add", { path });
+    return { ...f, projectId: tagProject(host, f.projectId), name: label(host, f.name) };
+  },
   sessions: async (projectId: string) => {
     const { hostId, id } = splitProject(projectId);
     const list = await request<SessionSummary[]>(hostId, `/api/projects/${enc(id)}/sessions`);
@@ -128,11 +135,14 @@ export const api = {
     const res = await post<StartSessionResponse>(host, "/api/sessions", body);
     return tagged(host, res, res.sessionId);
   },
-  prompt: (projectId: string, sessionId: string, text: string) => {
+  prompt: (projectId: string, sessionId: string, text: string, images?: PromptImage[]) => {
     const { hostId, id } = splitProject(projectId);
-    return post(hostId, `/api/projects/${enc(id)}/sessions/${enc(sessionId)}/prompt`, { text });
+    const body: PromptRequest = { text, images: images?.length ? images : undefined };
+    return post(hostId, `/api/projects/${enc(id)}/sessions/${enc(sessionId)}/prompt`, body);
   },
   cancel: (sessionId: string) => post(hostOfId(sessionId), `/api/sessions/${enc(sessionId)}/cancel`),
+  /** Выгрузить подключённую сессию из памяти; 409, если она работает. */
+  closeSession: (sessionId: string) => post(hostOfId(sessionId), `/api/sessions/${enc(sessionId)}/close`),
   setConfig: (sessionId: string, configId: string, value: string) =>
     post(hostOfId(sessionId), `/api/sessions/${enc(sessionId)}/config`, { configId, value }),
   inbox: async (host: Host) =>

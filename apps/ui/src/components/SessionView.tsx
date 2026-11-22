@@ -1,13 +1,13 @@
 import type { ChildSession, LiveStatus, SessionItem } from "@bram/protocol";
-import { createEffect, createResource, createSignal, For, Match, on, Show, Switch } from "solid-js";
+import { createEffect, createResource, createSignal, For, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
 import { api } from "../api.ts";
 import type { OpenFn } from "../App.tsx";
 import { hostName, hostOfProject, isOffline } from "../hosts.ts";
 import { debounce, emitLocal, inboxFor, isWorking, live, onLiveEvent, permissionsFor } from "../live.ts";
 import { windowFocused } from "../notify.ts";
 import { reconciled } from "../reconciled.ts";
-import { stateOf } from "../state.ts";
-import { ago, isActive } from "../time.ts";
+import { activeElsewhere as ranElsewhere, stateOf } from "../state.ts";
+import { ago } from "../time.ts";
 import { projectName, sessionTitle } from "../titles.ts";
 import { take, useChildren } from "../workspace.ts";
 import { Composer } from "./Composer.tsx";
@@ -16,6 +16,7 @@ import { ConfigBar } from "./ConfigBar.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { PermissionCard } from "./PermissionCard.tsx";
 import { StatusDot } from "./StatusDot.tsx";
+import { UsageLine } from "./UsageLine.tsx";
 
 /** Чат одной сессии. Монтируется заново на каждую сессию в панели (For по объектам панелей в App). */
 export function SessionView(props: {
@@ -54,21 +55,46 @@ export function SessionView(props: {
   });
 
   // Прилипание к низу: как в терминале, пока пользователь не прокрутил вверх.
+  // Открывается чат сразу внизу. Высота ленты меняется и после вставки элементов
+  // (markdown, картинки, плашки, растущее поле ввода), поэтому прокручиваем на
+  // любое изменение содержимого/размера, а «отлипаем» только когда человек сам
+  // прокрутил вверх: рост содержимого scrollTop не уменьшает.
   let scroller: HTMLDivElement | undefined;
   let stick = true;
+  let lastTop = 0;
   const onScroll = () => {
     if (!scroller) return;
-    stick = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
+    const top = scroller.scrollTop;
+    if (scroller.scrollHeight - top - scroller.clientHeight < 80) stick = true;
+    else if (top < lastTop) stick = false;
+    lastTop = top;
   };
-  createEffect(
-    on(
-      () => detail.latest?.items.length,
-      () =>
-        requestAnimationFrame(() => {
-          if (stick && scroller) scroller.scrollTop = scroller.scrollHeight;
-        }),
-    ),
-  );
+  let frame = 0;
+  const toBottom = () => {
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      if (!stick || !scroller) return;
+      scroller.scrollTop = scroller.scrollHeight;
+      lastTop = scroller.scrollTop;
+    });
+  };
+  onMount(() => {
+    const el = scroller!;
+    const mo = new MutationObserver(toBottom);
+    mo.observe(el, { childList: true, subtree: true, characterData: true });
+    const ro = new ResizeObserver(toBottom);
+    ro.observe(el);
+    // Картинки в markdown догружаются позже и меняют высоту (load не всплывает — ловим на захвате).
+    el.addEventListener("load", toBottom, true);
+    toBottom();
+    onCleanup(() => {
+      mo.disconnect();
+      ro.disconnect();
+      el.removeEventListener("load", toBottom, true);
+      cancelAnimationFrame(frame);
+    });
+  });
 
   const loadError = (): string | undefined => {
     const err: unknown = detail.error;
@@ -111,7 +137,7 @@ export function SessionView(props: {
 
   const busy = () => session()?.status === "running" || session()?.status === "awaiting-permission";
   /** Сессия идёт в другом клиенте (VS Code, терминал), а мы к ней не подключены. */
-  const activeElsewhere = () => !session() && !!detail.latest && isActive(detail.latest.summary.updatedAt);
+  const activeElsewhere = () => !!detail.latest && ranElsewhere(props.sessionId, detail.latest.summary.updatedAt);
   const statusText = () => (activeElsewhere() ? "идёт в другом окне" : STATUS_TEXT[session()?.status ?? "none"]);
   /** Из истории: не в рабочем наборе и не суб-сессия (те живут в дирижёре). */
   const fromHistory = () => !isWorking(props.sessionId) && !parentId();
@@ -257,10 +283,11 @@ export function SessionView(props: {
         placeholder={session() ? "Сообщение агенту… (Enter — отправить)" : "Продолжить сессию… (Enter — отправить)"}
         busy={busy()}
         autofocus={props.focused}
+        draftKey={`session:${props.sessionId}`}
         onStop={() => void api.cancel(props.sessionId).catch(alert)}
-        onSend={(text) => {
+        onSend={(text, images) => {
           if (offline()) return Promise.reject(new Error(`${hostName(hostOfProject(props.projectId)!)} недоступна`));
-          return api.prompt(props.projectId, props.sessionId, text);
+          return api.prompt(props.projectId, props.sessionId, text, images);
         }}
       >
         <Show when={session()?.config.length}>
@@ -270,6 +297,7 @@ export function SessionView(props: {
           />
         </Show>
       </Composer>
+      <UsageLine usage={detail.latest?.usage} live={session()} busy={busy()} />
     </section>
   );
 }

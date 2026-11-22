@@ -2,6 +2,7 @@ import { resolve, sep } from "node:path";
 import {
   DEFAULT_DAEMON_PORT,
   HEARTBEAT_MS,
+  type AddFolderRequest,
   type FolderInfo,
   type HandoffApplyRequest,
   type HandoffRequest,
@@ -14,7 +15,7 @@ import {
 } from "@bram/protocol";
 import { launchers } from "./acp/launchers.ts";
 import { SessionManager } from "./acp/session-manager.ts";
-import { folderName, gitFolders } from "./hosts/folders.ts";
+import { addFolder, folderName, gitFolders, manualExisting } from "./hosts/folders.ts";
 import { handoff, HandoffLinks } from "./hosts/handoff.ts";
 import { applyHandoff, listRepos } from "./hosts/handoff-target.ts";
 import { RemoteHosts } from "./hosts/hosts.ts";
@@ -47,6 +48,12 @@ const conductors = new Conductors(new LinkStore(), sessions, registry, `http://1
 sessions.setHooks(conductors);
 const hosts = new RemoteHosts(publish);
 const handoffLinks = new HandoffLinks();
+
+const folderInfo = (cwd: string): FolderInfo => ({
+  cwd,
+  name: folderName(cwd),
+  projectId: registry.source("claude-code")?.projectIdForCwd(cwd) ?? cwd,
+});
 
 /** WebSocket: свой поток событий или труба к демону удалённого хоста. */
 interface WsData {
@@ -90,15 +97,27 @@ const server = Bun.serve({
       POST: guarded(async (req) => Response.json(await applyHandoff(await readJson<HandoffApplyRequest>(req)))),
     },
 
-    // Git-папки, где ещё не было сессий: чтобы начать первую (на свежей VM — все).
+    // Папки, где ещё не было сессий: git-репозитории и добавленные вручную. Чтобы начать
+    // первую (на свежей VM — все).
     "/api/folders": guarded(async () => {
       const known = new Set((await registry.listProjects()).map((p) => p.cwd.toLowerCase()));
-      const source = registry.source("claude-code");
-      const list: FolderInfo[] = (await gitFolders())
-        .filter((cwd) => !known.has(cwd.toLowerCase()))
-        .map((cwd) => ({ cwd, name: folderName(cwd), projectId: source?.projectIdForCwd(cwd) ?? cwd }));
+      const unique = new Map<string, string>();
+      for (const cwd of [...(await manualExisting()), ...(await gitFolders())]) {
+        if (!known.has(cwd.toLowerCase())) unique.set(cwd.toLowerCase(), cwd);
+      }
+      const list = [...unique.values()].map(folderInfo);
       return Response.json(list.sort((a, b) => a.cwd.localeCompare(b.cwd)));
     }),
+
+    // Любая папка этого хоста по абсолютному пути: проверить и запомнить. Если в ней уже
+    // есть проект — его cwd в точности как в логе (регистр буквы диска важен).
+    "/api/folders/add": {
+      POST: guarded(async (req) => {
+        const cwd = await addFolder((await readJson<AddFolderRequest>(req)).path);
+        const project = (await registry.listProjects()).find((p) => p.cwd.toLowerCase() === cwd.toLowerCase());
+        return Response.json(project ? folderInfo(project.cwd) : folderInfo(cwd));
+      }),
+    },
 
     "/api/projects": guarded(async () => Response.json(await registry.listProjects())),
 
@@ -170,8 +189,8 @@ const server = Bun.serve({
 
     "/api/projects/:projectId/sessions/:sessionId/prompt": {
       POST: guarded(async (req) => {
-        const { text } = await readJson<PromptRequest>(req);
-        await sessions.send(req.params.projectId, req.params.sessionId, text);
+        const { text, images } = await readJson<PromptRequest>(req);
+        await sessions.send(req.params.projectId, req.params.sessionId, text, "human", images);
         if (!conductors.roleOf(req.params.sessionId).parentId) {
           working.add(req.params.sessionId, req.params.projectId);
         }
@@ -182,6 +201,14 @@ const server = Bun.serve({
     "/api/sessions/:sessionId/cancel": {
       POST: guarded(async (req) => {
         await sessions.cancel(req.params.sessionId);
+        return Response.json({ ok: true });
+      }),
+    },
+
+    // Выгрузить подключённую сессию из памяти (у Claude Code — свой процесс на сессию).
+    "/api/sessions/:sessionId/close": {
+      POST: guarded(async (req) => {
+        await sessions.close(req.params.sessionId);
         return Response.json({ ok: true });
       }),
     },

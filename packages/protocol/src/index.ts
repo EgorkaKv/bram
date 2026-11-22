@@ -57,6 +57,21 @@ export interface SessionDetail {
   items: SessionItem[];
   /** Сколько элементов в сессии всего (items может быть хвостом). */
   totalItems: number;
+  /** Контекст и кеш промпта по последнему ответу агента; нет — агент ещё не отвечал. */
+  usage?: SessionUsage;
+}
+
+/** Заполненность контекста и жизнь кеша промпта по логу агента. */
+export interface SessionUsage {
+  /** Сколько токенов занимал контекст при последнем ответе агента. */
+  contextTokens: number;
+  /** Размер окна контекста модели; нет — неизвестен. */
+  contextWindow?: number;
+  model?: string;
+  /** ISO-время последнего ответа агента: от него отсчитывается жизнь кеша. */
+  lastResponseAt?: string;
+  /** Время жизни кеша промпта в секундах (300 или 3600); нет — неизвестно. */
+  cacheTtlSec?: number;
 }
 
 // ── Живые сессии (управление через ACP) ────────────────────────────
@@ -97,6 +112,8 @@ export interface LiveSession {
   config: ConfigOption[];
   /** Чем закончился последний ход: end_turn, cancelled, max_tokens… */
   stopReason?: string;
+  /** Контекст по данным агента (ACP usage_update): занято и размер окна, в токенах. */
+  context?: { used: number; size: number };
   conductor?: boolean;
   parentId?: string;
   parentProjectId?: string;
@@ -216,6 +233,11 @@ export interface FolderInfo {
   projectId: string;
 }
 
+/** Добавить папку вручную (`POST /api/folders/add`): абсолютный путь на том хосте. */
+export interface AddFolderRequest {
+  path: string;
+}
+
 // ── Перенос сессии на другой хост (docs/design/hosts.md) ───────────
 
 /** Запрос UI → демон ПК: перенести локальную сессию на удалённый хост. */
@@ -276,6 +298,8 @@ export interface StartSessionRequest {
   projectId?: string;
   cwd?: string;
   prompt: string;
+  /** Картинки к первому сообщению (см. PromptImage). Текст тогда может быть пустым. */
+  images?: PromptImage[];
   /** Значения настроек при старте, например { mode: "bypassPermissions" }. */
   config?: Record<string, string>;
   /** Сделать сессию дирижёром: она получит MCP-инструменты управления суб-сессиями. */
@@ -289,7 +313,23 @@ export interface StartSessionResponse {
 
 export interface PromptRequest {
   text: string;
+  /** Картинки к сообщению. Текст тогда может быть пустым. */
+  images?: PromptImage[];
 }
+
+/** Картинка в сообщении агенту: уходит в ACP как блок `{ type: "image", data, mimeType }`. */
+export interface PromptImage {
+  /** Base64 без префикса `data:...;base64,`. */
+  data: string;
+  mimeType: PromptImageType;
+}
+
+/** Форматы, которые принимает модель. */
+export const PROMPT_IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"] as const;
+export type PromptImageType = (typeof PROMPT_IMAGE_TYPES)[number];
+/** Предел на одну картинку — длина base64 (≈3,75 МБ исходного файла; у модели предел 5 МБ). */
+export const MAX_PROMPT_IMAGE_BASE64 = 5 * 1024 * 1024;
+export const MAX_PROMPT_IMAGES = 10;
 
 export interface SetConfigRequest {
   configId: string;

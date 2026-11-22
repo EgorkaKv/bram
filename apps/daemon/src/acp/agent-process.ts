@@ -17,6 +17,7 @@ export interface AgentProcessHandlers {
 export class AcpAgentProcess {
   private ready?: Promise<acp.ClientContext>;
   private proc?: ReturnType<typeof Bun.spawn>;
+  private caps?: acp.AgentCapabilities;
 
   constructor(
     private readonly launcher: AgentLauncher,
@@ -31,6 +32,12 @@ export class AcpAgentProcess {
       throw err;
     });
     return this.ready;
+  }
+
+  /** Возможности агента из ответа initialize (запускает процесс, если нужно). */
+  async capabilities(): Promise<acp.AgentCapabilities | undefined> {
+    await this.agent();
+    return this.caps;
   }
 
   dispose(): void {
@@ -85,12 +92,13 @@ export class AcpAgentProcess {
       this.handlers.onExit(`Процесс агента завершился (код ${code})${tail ? `: ${tail}` : ""}`);
     });
 
-    await conn.agent.request("initialize", {
+    const init = await conn.agent.request("initialize", {
       protocolVersion: acp.PROTOCOL_VERSION,
       // Файлы и терминал агент берёт сам: демон не проксирует их через ACP.
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
       clientInfo: { name: "bram", version: "0.1.0" },
     });
+    this.caps = init.agentCapabilities ?? undefined;
     return conn.agent;
   }
 }

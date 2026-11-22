@@ -1,4 +1,4 @@
-import { inboxFor, live, permissionsFor } from "./live.ts";
+import { inboxFor, live, permissionsFor, released } from "./live.ts";
 import { isActive } from "./time.ts";
 
 /**
@@ -10,6 +10,7 @@ export type UiState =
   | "error" // ошибка — красный
   | "done" // готово, не открыто (запись «Входящих») — белая точка
   | "running" // агент работает — вращающаяся дуга
+  | "loaded" // подключена и ждёт тебя: держит процесс агента в памяти — пустое кольцо
   | "recent" // идёт в другом окне (по логу), Bram не подключён — спокойный серый
   | "idle"; // мой ход / ничего не происходит — пусто
 
@@ -18,6 +19,7 @@ export const STATE_TITLE: Record<UiState, string> = {
   error: "Ошибка",
   done: "Готово — ещё не открыта",
   running: "Агент работает",
+  loaded: "Загружена: процесс агента держит сессию в памяти (~200 МБ). Можно выгрузить — история останется",
   recent: "Идёт в другом окне",
   idle: "",
 };
@@ -28,8 +30,9 @@ export const ATTENTION: Record<UiState, number> = {
   error: 1,
   done: 2,
   running: 3,
-  recent: 4,
-  idle: 5,
+  loaded: 4,
+  recent: 5,
+  idle: 6,
 };
 
 export function stateOf(sessionId: string, updatedAt?: string): UiState {
@@ -40,7 +43,8 @@ export function stateOf(sessionId: string, updatedAt?: string): UiState {
   if (s?.status === "awaiting-permission") return "awaiting";
   if (inbox.length) return "done";
   if (s?.status === "running" || s?.status === "starting") return "running";
-  if (!s && updatedAt && isActive(updatedAt)) return "recent";
+  if (s) return "loaded";
+  if (!s && updatedAt && activeElsewhere(sessionId, updatedAt)) return "recent";
   return "idle";
 }
 
@@ -58,4 +62,17 @@ export function stateLine(sessionId: string, fallback?: string): string {
   if (s?.status === "running") return "Работает…";
   if (s?.status === "starting") return "Подключается…";
   return fallback?.replace(/\s+/g, " ") ?? "";
+}
+
+/** Запас на последние записи в лог после отключения от Bram. */
+const RELEASE_GRACE_MS = 10_000;
+
+/**
+ * Лог свежий, а Bram к сессии не подключён: её ведёт другой клиент (VS Code, терминал).
+ * Если Bram сам только что отпустил сессию, свежесть лога — его собственная.
+ */
+export function activeElsewhere(sessionId: string, updatedAt: string): boolean {
+  if (live.sessions[sessionId] || !isActive(updatedAt)) return false;
+  const at = released[sessionId];
+  return !(at && Date.parse(updatedAt) <= at + RELEASE_GRACE_MS);
 }

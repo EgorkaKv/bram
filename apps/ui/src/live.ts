@@ -30,6 +30,13 @@ const [live, setLive] = createStore<{
 export { live };
 
 /**
+ * Когда сессия перестала быть подключённой к Bram (выгрузка, конец работы демона).
+ * Свежий лог после этого — наш собственный хвост, а не «идёт в другом окне».
+ */
+const [released, setReleased] = createStore<Record<string, number>>({});
+export { released };
+
+/**
  * Снимки состояния всех подключённых демонов взяты. Пока идёт синхронизация хоста
  * после (пере)подключения, новые id считаются «старыми»: по ним не шлём уведомлений.
  */
@@ -106,6 +113,7 @@ function applyLive(host: string | null, event: ServerEvent): void {
       break;
     case "live-removed":
       setLive("sessions", produce((s) => void delete s[event.sessionId]));
+      setReleased(event.sessionId, Date.now());
       break;
     case "permission-requested":
       setLive("permissions", event.request.id, event.request);

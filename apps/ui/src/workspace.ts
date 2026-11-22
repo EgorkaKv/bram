@@ -1,9 +1,9 @@
 import type { FolderInfo, ProjectSummary, SessionSummary } from "@bram/protocol";
 import { createMemo, createResource, createSignal } from "solid-js";
 import { api } from "./api.ts";
-import { debounce, live, onLiveEvent } from "./live.ts";
+import { debounce, live, onLiveEvent, permissionsFor } from "./live.ts";
 import { reconciled } from "./reconciled.ts";
-import { setProjectName } from "./titles.ts";
+import { rememberSessionTitles, setProjectName } from "./titles.ts";
 
 /**
  * Рабочее пространство UI: рабочий набор сессий (хранит демон, `live.working`)
@@ -54,7 +54,17 @@ export async function hideProject(projectId: string): Promise<void> {
  * Вызывать внутри компонента.
  */
 export function useProjectSessions(projectId: () => string) {
-  const [sessions, { refetch }] = createResource(projectId, (id) => api.sessions(id), { storage: reconciled });
+  const [sessions, { refetch }] = createResource(
+    projectId,
+    // Первая сессия в новой папке: проект появится у демона, только когда агент
+    // запишет первую строку лога. До тех пор 404 — это пустой список, а не ошибка
+    // (иначе ресурс в ошибке ломает всё поддерево до перезагрузки).
+    (id) => api.sessions(id).then((list) => (rememberSessionTitles(list), list), (err: unknown) => {
+      if (err instanceof Error && err.message === "Проект не найден") return [];
+      throw err;
+    }),
+    { storage: reconciled },
+  );
   const refetchSoon = debounce(() => void refetch(), 500);
   onLiveEvent((e) => {
     if (e.type === "projects-changed" || e.type === "working") refetchSoon();
@@ -129,3 +139,20 @@ export function useChildren(conductorId: () => string | undefined) {
 /** Дирижёр ли сессия (по живому состоянию или по сводке). */
 export const isConductor = (sessionId: string, summary?: SessionSummary) =>
   !!(live.sessions[sessionId]?.conductor || summary?.conductor);
+
+/**
+ * Можно ли выгрузить сессию: она подключена (у Claude Code это отдельный процесс claude
+ * в памяти) и сейчас ничего не делает. Работающую сначала останавливают.
+ */
+export function canUnload(sessionId: string): boolean {
+  const s = live.sessions[sessionId];
+  return !!s && (s.status === "idle" || s.status === "error") && !permissionsFor(sessionId).length;
+}
+
+/** Выгрузить сессию из памяти: история остаётся, следующее сообщение подключит её снова. */
+export function unload(sessionId: string): Promise<unknown> {
+  return api.closeSession(sessionId).catch((err: unknown) => alert(err instanceof Error ? err.message : String(err)));
+}
+
+/** Подключённые сессии, которые можно выгрузить, — по всем хостам. */
+export const unloadable = () => Object.keys(live.sessions).filter(canUnload);
