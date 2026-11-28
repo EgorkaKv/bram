@@ -135,6 +135,13 @@ Cooked, Crunched, Sautéed, Worked) — в Bram не используем.
   без условия `air.client`. Больше AIR-логики это не включает: `publishPromptSuggestion`
   шлёт обычный `session_info_update`, `ChangedMetaClient` для не-AIR пропускает `_meta`
   как есть. При обновлении адаптера патч нужно перегенерировать (`bun patch …`).
+  Второй кусок того же патча — модель при `session/resume` (`dist/session-model.js`,
+  `getAvailableModels`): без патча `settings.model` из `~/.claude/settings.json` важнее
+  модели из лога, адаптер делает `setModel`, и в логе появляется `/model opus` при каждом
+  возобновлении. С патчем возобновлённая сессия остаётся на модели последнего ответа в
+  логе, как при `claude --resume`; `settings.model` — только для новых сессий. Остальные
+  настройки (выбор в Bram новее лога, усилие, режим) демон возвращает сам после resume
+  (`SessionManager.resume`, память `~/.bram/session-config.json`).
 - CLI часто **не предлагает** ничего: в первых ходах (< 2 ответов ассистента), после
   ошибки API, в plan mode, при rate-limit warning, при холодном кеше, и — главное — у
   «опытных» пользователей после неиспользованной подсказки генерирует её лишь на каждом

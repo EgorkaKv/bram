@@ -26,6 +26,8 @@ const AGENT_STALE_MS = 30 * 60_000;
 /** Фоновая shell-команда пишет в лог сессии только при старте и конце: ждём дольше. */
 const SHELL_STALE_MS = 12 * 60 * 60_000;
 const AGENT_TAIL_BYTES = 256 * 1024;
+/** Окна хвоста лога для поиска модели последнего ответа. */
+const MODEL_TAIL_STEPS = [TAIL_BYTES, 4 * 1024 * 1024];
 const SHELL_OUTPUT_BYTES = 32 * 1024;
 
 interface FileStat {
@@ -164,6 +166,19 @@ export class ClaudeCodeSource implements AgentSource {
     if (!isSafeSegment(projectId) || !isSafeSegment(sessionId)) return undefined;
     const parsed = await this.parse(join(this.root, projectId, `${sessionId}.jsonl`), this.parses);
     return parsed?.parser.activeTask;
+  }
+
+  /** Модель последнего ответа: по хвосту файла, расширяя окно, если хвост — одни выводы инструментов. */
+  async lastModel(projectId: string, sessionId: string): Promise<{ model: string; at: string } | undefined> {
+    if (!isSafeSegment(projectId) || !isSafeSegment(sessionId)) return undefined;
+    const path = join(this.root, projectId, `${sessionId}.jsonl`);
+    const st = await stat(path).catch(() => null);
+    if (!st) return undefined;
+    for (const bytes of MODEL_TAIL_STEPS) {
+      const found = lastResponseModel(await readTail(path, st.size, bytes));
+      if (found || bytes >= st.size) return found;
+    }
+    return undefined;
   }
 
   spinnerVerbs(cwd: string): Promise<readonly string[]> {
@@ -544,6 +559,35 @@ function lastResponseTokens(tail: string): number | undefined {
       const total =
         n("input_tokens") + n("cache_read_input_tokens") + n("cache_creation_input_tokens") + n("output_tokens");
       if (total > 0) return total;
+    } catch {
+      // строка обрезана началом хвоста
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Модель и время последнего настоящего ответа основной сессии по хвосту лога. Как у
+ * адаптера ACP (resumedModelFromTranscript): без синтетических `<…>` записей и без
+ * ответов субагентов.
+ */
+function lastResponseModel(tail: string): { model: string; at: string } | undefined {
+  const lines = tail.split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!;
+    if (!line.includes('"type":"assistant"') || !line.includes('"model"')) continue;
+    try {
+      const e = JSON.parse(line) as {
+        type?: string;
+        isSidechain?: boolean;
+        parent_tool_use_id?: unknown;
+        timestamp?: unknown;
+        message?: { model?: unknown };
+      };
+      if (e.type !== "assistant" || e.isSidechain || e.parent_tool_use_id != null) continue;
+      const model = typeof e.message?.model === "string" ? e.message.model.trim() : "";
+      if (!model || /^<[^>]+>$/.test(model) || typeof e.timestamp !== "string") continue;
+      return { model, at: e.timestamp };
     } catch {
       // строка обрезана началом хвоста
     }

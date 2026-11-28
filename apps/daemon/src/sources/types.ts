@@ -43,6 +43,11 @@ export interface AgentSource {
    * источника. Необязательно.
    */
   fork?(projectId: string, sessionId: string, upToMessageId: string): Promise<string | null>;
+  /**
+   * Модель последнего настоящего ответа ассистента в логе сессии и время этого ответа.
+   * Нужна, чтобы при возобновлении вернуть сессии её модель. Необязательно.
+   */
+  lastModel?(projectId: string, sessionId: string): Promise<{ model: string; at: string } | undefined>;
   /** Глаголы для подписи хода («Cogitating…») с учётом настроек агента для папки cwd. */
   spinnerVerbs?(cwd: string): Promise<readonly string[]>;
   /**

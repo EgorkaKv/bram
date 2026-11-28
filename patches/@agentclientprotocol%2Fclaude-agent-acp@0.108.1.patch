@@ -1,3 +1,19 @@
+diff --git a/dist/session-model.js b/dist/session-model.js
+index 629707e2d0c8688ddedfe47b9058047781b20de9..446f23320a6b88581d956ab51795801fe00147e2 100644
+--- a/dist/session-model.js
++++ b/dist/session-model.js
+@@ -609,7 +609,10 @@ export async function getAvailableModels(query, models, sdkModels, settingsManag
+             resolvedFromInput = process.env.ANTHROPIC_MODEL;
+         }
+     }
+-    else if (typeof settings.model === "string") {
++    // Bram: a resumed session keeps the model of its transcript, as `claude --resume`
++    // does; settings.model is the default of new sessions only. Otherwise every resume
++    // writes `/model <settings.model>` into the transcript and drops the user's choice.
++    else if (typeof settings.model === "string" && !(isResumedSession && resumedModelHint)) {
+         const match = resolveSettingsModel(models, settings.model, logger);
+         if (match) {
+             currentModel = match;
 diff --git a/dist/v1/acp-agent.js b/dist/v1/acp-agent.js
 index 14af49910f914c76850858515ab05c292daf8cb9..751550e7e9179ac20d90e79734269570c9a04d81 100644
 --- a/dist/v1/acp-agent.js

@@ -18,6 +18,7 @@ import { MAX_PROMPT_IMAGE_BASE64, MAX_PROMPT_IMAGES, MAX_QUEUED_PROMPTS, PROMPT_
 import { HttpError } from "../http.ts";
 import type { SourceRegistry } from "../sources/registry.ts";
 import { AcpAgentProcess } from "./agent-process.ts";
+import { ConfigMemory } from "./config-memory.ts";
 import type { AgentLauncher } from "./launchers.ts";
 
 const MAX_PERMISSION_INPUT = 4_000;
@@ -42,6 +43,8 @@ interface Entry {
   compacting?: string;
   /** Очередь сообщений человека (в live.queue — без данных картинок). */
   queue: QueuedItem[];
+  /** Настройки сменились посреди хода: в конце хода обновить время записи в памяти. */
+  restamp?: boolean;
 }
 
 interface QueuedItem {
@@ -109,6 +112,7 @@ export class SessionManager {
     private readonly registry: SourceRegistry,
     launchers: AgentLauncher[],
     private readonly emit: (event: ServerEvent) => void,
+    private readonly memory = new ConfigMemory(),
   ) {
     for (const launcher of launchers) {
       this.processes.set(
@@ -285,18 +289,11 @@ export class SessionManager {
       await ctx.request("session/close", { sessionId });
       const found = await this.registry.locateProject(entry.live.projectId);
       if (found) entry.live.cwd = found.cwd;
-      await this.resume(entry);
+      await this.resume(entry, saved);
     } catch (err) {
       this.sessions.delete(sessionId);
       this.emit({ type: "live-removed", sessionId, reason: `Перезапуск не удался: ${errorMessage(err)}` });
       throw err;
-    }
-    for (const [configId, value] of saved) {
-      const now = entry.live.config.find((c) => c.id === configId);
-      if (!now || now.currentValue === value || !now.options.some((o) => o.value === value)) continue;
-      await this.setConfig(sessionId, configId, value).catch((err: unknown) => {
-        console.warn(`[restart] ${configId}=${value}: ${errorMessage(err)}`);
-      });
     }
     entry.live.context = undefined;
     this.setStatus(entry, "idle");
@@ -308,8 +305,13 @@ export class SessionManager {
     const entry = this.require(sessionId);
     const ctx = await this.process(entry.live.agent).agent();
     const res = await ctx.request("session/set_config_option", { sessionId, configId, value });
-    entry.live.config = normalizeConfig(res.configOptions);
+    this.adoptConfig(entry, normalizeConfig(res.configOptions));
     this.changed(entry);
+  }
+
+  /** Форк — новая сессия: при первом возобновлении берёт настройки родителя. */
+  inheritConfig(parentId: string, forkId: string): void {
+    this.memory.copy(parentId, forkId);
   }
 
   answerPermission(id: string, optionId: string | undefined): void {
@@ -399,14 +401,75 @@ export class SessionManager {
     }
   }
 
-  /** session/resume с cwd из лога сессии (папка проекта у Claude Code зависит от регистра). */
-  private async resume(entry: Entry): Promise<void> {
+  /**
+   * session/resume с cwd из лога сессии (папка проекта у Claude Code зависит от регистра),
+   * затем — настройки, которые были у сессии. Claude Code при возобновлении берёт модель
+   * из settings.json (в логе появляется `/model opus`), а усилие не помнит вовсе.
+   * wanted — снимок живой сессии (перезапуск); иначе — память демона и лог (wantedConfig).
+   */
+  private async resume(entry: Entry, wanted?: ReadonlyArray<readonly [string, string]>): Promise<void> {
     const { sessionId, agent, cwd } = entry.live;
     const ctx = await this.process(agent).agent();
     const mcp = this.hooks.mcpServers({ conductor: this.hooks.isConductor(sessionId), sessionId });
     mcp.bind(sessionId);
     const res = await ctx.request("session/resume", { sessionId, cwd, mcpServers: mcp.servers, _meta: mcp.meta });
     entry.live.config = normalizeConfig(res.configOptions);
+    // Модель первой: её смена может сбросить усилие и режим под возможности модели.
+    const modelId = entry.live.config.find(isModelOption)?.id;
+    const list = [...(wanted ?? (await this.wantedConfig(entry)))];
+    list.sort((a, b) => Number(b[0] === modelId) - Number(a[0] === modelId));
+    for (const [configId, value] of list) {
+      const now = entry.live.config.find((c) => c.id === configId);
+      if (!now || now.currentValue === value || !now.options.some((o) => o.value === value)) continue;
+      await this.setConfig(sessionId, configId, value).catch((err: unknown) => {
+        console.warn(`[resume] ${sessionId} ${configId}=${value}: ${errorMessage(err)}`);
+      });
+    }
+  }
+
+  /**
+   * Какие настройки вернуть возобновлённой сессии. Источник — последний выбор в Bram
+   * (память демона: модель, режим, усилие, в том числе `/model` в чате — адаптер сообщает
+   * о нём config_option_update). Модель сверяется с логом: если после выбора в логе есть
+   * ответ другой модели (сессию продолжали вне Bram), побеждает лог — он свежее.
+   * Без записи в памяти модель берётся из лога, как при `claude --resume` в терминале.
+   */
+  private async wantedConfig(entry: Entry): Promise<Array<[string, string]>> {
+    const { sessionId, projectId, agent } = entry.live;
+    const remembered = this.memory.get(sessionId);
+    const wanted = new Map(Object.entries(remembered?.values ?? {}));
+    const modelOption = entry.live.config.find(isModelOption);
+    if (!modelOption) return [...wanted];
+    const last = await this.registry
+      .source(agent)
+      ?.lastModel?.(projectId, sessionId)
+      .catch(() => undefined);
+    if (!last) return [...wanted];
+    const chosen = modelOption.options.find((o) => o.value === wanted.get(modelOption.id));
+    const logIsNewer = !remembered || Date.parse(last.at) > Date.parse(remembered.at);
+    if (chosen && (!logIsNewer || optionRunsModel(chosen, last.model))) return [...wanted];
+    // Лог свежее выбора (или выбора нет): модель как в логе. Текущая уже та же — не трогаем.
+    const current = modelOption.options.find((o) => o.value === modelOption.currentValue);
+    const fromLog = current && optionRunsModel(current, last.model) ? undefined : optionForModel(modelOption, last.model);
+    if (fromLog) wanted.set(modelOption.id, fromLog);
+    else wanted.delete(modelOption.id);
+    return [...wanted];
+  }
+
+  /**
+   * Новые настройки сессии. Изменения запоминаются как выбор для этой сессии — кроме
+   * возобновления (status starting): тогда это настройки агента по умолчанию или наше
+   * же восстановление.
+   */
+  private adoptConfig(entry: Entry, config: ConfigOption[]): void {
+    const before = new Map(entry.live.config.map((c) => [c.id, c.currentValue]));
+    entry.live.config = config;
+    if (entry.live.status === "starting") return;
+    const changed: Record<string, string> = {};
+    for (const c of config) if (before.get(c.id) !== c.currentValue) changed[c.id] = c.currentValue;
+    if (!Object.keys(changed).length) return;
+    this.memory.record(entry.live.sessionId, changed);
+    if (entry.inflight > 0) entry.restamp = true;
   }
 
   private runPrompt(entry: Entry, prompt: acp.ContentBlock[], origin: InputOrigin): void {
@@ -441,6 +504,11 @@ export class SessionManager {
         entry.turnsDone++;
         if (entry.inflight === 0) {
           entry.compacting = undefined;
+          // Ответы этого хода могли прийти от прежней модели: выбор свежее их.
+          if (entry.restamp) {
+            entry.restamp = false;
+            this.memory.touch(entry.live.sessionId);
+          }
           // Ход закончился сам — следующее сообщение очереди. После ошибки или Стопа
           // очередь ждёт человека. Статус при этом остаётся running: «Входящие» не
           // получают «готово» за каждый промежуточный ход.
@@ -457,7 +525,7 @@ export class SessionManager {
     if (!entry) return;
     const update = n.update;
     if (update.sessionUpdate === "config_option_update") {
-      entry.live.config = normalizeConfig(update.configOptions);
+      this.adoptConfig(entry, normalizeConfig(update.configOptions));
       this.changed(entry);
     } else if (update.sessionUpdate === "usage_update") {
       const prev = entry.live.context;
@@ -491,7 +559,10 @@ export class SessionManager {
     } else if (update.sessionUpdate === "current_mode_update") {
       const mode = entry.live.config.find((c) => c.category === "mode" || c.id === "mode");
       if (mode) {
-        mode.currentValue = update.currentModeId;
+        this.adoptConfig(
+          entry,
+          entry.live.config.map((c) => (c === mode ? { ...c, currentValue: update.currentModeId } : c)),
+        );
         this.changed(entry);
       }
     }
@@ -602,6 +673,39 @@ function normalizeConfig(options: acp.SessionConfigOption[] | null | undefined):
     });
   }
   return out;
+}
+
+function isModelOption(c: ConfigOption): boolean {
+  return c.category === "model" || c.id === "model";
+}
+
+function words(s: string): string[] {
+  return s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+}
+
+/** Слова, которыми лог называет модель: «claude-haiku-4-5-20251001» → ["haiku"]. */
+function modelWords(model: string): string[] {
+  return words(model).filter((w) => /[a-z]/.test(w) && w !== "claude" && w !== "latest");
+}
+
+/** Вариант модели запускает модель из лога: в его значении, имени или описании все её слова. */
+function optionRunsModel(option: ConfigOption["options"][number], model: string): boolean {
+  const wanted = modelWords(model);
+  const have = new Set(words(`${option.value} ${option.name} ${option.description ?? ""}`));
+  return wanted.length > 0 && wanted.every((w) => have.has(w));
+}
+
+/**
+ * Вариант модели для модели из лога. Сначала по значению («haiku», «opus[1m]»; самое
+ * короткое — без пометки контекста), потом по имени и описанию.
+ */
+function optionForModel(modelOption: ConfigOption, model: string): string | undefined {
+  const wanted = modelWords(model);
+  if (!wanted.length) return undefined;
+  const byValue = modelOption.options
+    .filter((o) => o.value === model || wanted.every((w) => words(o.value).includes(w)))
+    .sort((a, b) => a.value.length - b.value.length);
+  return (byValue[0] ?? modelOption.options.find((o) => optionRunsModel(o, model)))?.value;
 }
 
 function truncate(s: string): string {

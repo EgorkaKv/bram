@@ -297,6 +297,7 @@ const server = Bun.serve({
         const { projectId, sessionId } = req.params;
         const forked = await registry.fork(projectId, sessionId, upToMessageId);
         if (!forked) throw new HttpError(404, "Сессия не найдена");
+        sessions.inheritConfig(sessionId, forked);
         working.add(forked, projectId);
         const res: ForkResponse = { sessionId: forked, projectId };
         return Response.json(res);
