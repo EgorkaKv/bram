@@ -10,8 +10,8 @@ src=${2:-$(git rev-parse --show-toplevel)}
 cd "$src"
 
 case "$target" in
-  dev) dir=bram-dev service=bram-dev port=4318 home='%h/.bram-dev' ;;
-  stable) dir=bram service=bram port=4317 home='%h/.bram' ;;
+  dev) dir=bram-dev service=bram-dev port=4318 home='%h/.bram-dev' https=8443 ;;
+  stable) dir=bram service=bram port=4317 home='%h/.bram' https=443 ;;
   *) echo "usage: deploy-vm.sh dev|stable [папка]" >&2; exit 2 ;;
 esac
 
@@ -32,6 +32,14 @@ ssh hetzner bash -s <<EOF
 set -e
 cd ~/.local/share/$dir
 ~/.bun/bin/bun install >/dev/null
+# UI для телефона: демон отдаёт apps/ui/dist сам (docs/design/mobile.md).
+(cd apps/ui && ~/.bun/bin/bun run build >/dev/null)
+# Публикация в tailnet, если Tailscale на VM есть и вошёл: https://<имя>[:8443] → демон.
+public=
+if name=\$(tailscale status --json 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))' 2>/dev/null) && [ -n "\$name" ]; then
+  public=\$name; [ "$https" = 443 ] || public=\$name:$https
+  tailscale serve --bg --https=$https http://127.0.0.1:$port >/dev/null
+fi
 mkdir -p ~/.config/systemd/user
 cat > ~/.config/systemd/user/$service.service <<UNIT
 [Unit]
@@ -45,6 +53,7 @@ Restart=always
 RestartSec=3
 Environment=BRAM_PORT=$port
 Environment=BRAM_HOME=$home
+Environment=BRAM_PUBLIC_HOSTS=\$public
 Environment=PATH=%h/.bun/bin:%h/.npm-global/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 Environment=ANDROID_HOME=%h/Android/Sdk
 
@@ -55,5 +64,5 @@ systemctl --user daemon-reload
 systemctl --user enable -q $service
 systemctl --user restart $service
 sleep 2
-echo "$target: \$(git log -1 --format=%h) \$(systemctl --user is-active $service)"
+echo "$target: \$(git log -1 --format=%h) \$(systemctl --user is-active $service)\${public:+ https://\$public/}"
 EOF
