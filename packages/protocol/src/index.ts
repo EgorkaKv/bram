@@ -190,6 +190,11 @@ export interface LiveSession {
   conductor?: boolean;
   parentId?: string;
   parentProjectId?: string;
+  /**
+   * Серверы `.mcp.json`, которые демон не дал запустить при старте (возобновлении) сессии:
+   * человек их ещё не одобрил. После одобрения сессию нужно перезапустить.
+   */
+  mcpBlocked?: string[];
 }
 
 /** Суб-сессия дирижёра. Статус — из live, заголовок — из истории проекта. */
@@ -361,6 +366,67 @@ export interface HandoffApplyRequest {
 
 export interface HandoffApplyResponse {
   transcriptPath: string;
+}
+
+// ── MCP-серверы проекта (/api/projects/:id/mcp…) ──────────────────
+
+/**
+ * Состояние MCP-сервера для сессий проекта.
+ * connected / failed / needs-auth / pending / disabled — как отвечает сам Claude Code
+ * (pending — ещё подключается). awaiting-approval — сервер из `.mcp.json`, который
+ * человек ещё не одобрил: демон не даёт сессиям его запускать. rejected — отклонён
+ * (`disabledMcpjsonServers`).
+ */
+export type McpServerState =
+  | "connected"
+  | "failed"
+  | "needs-auth"
+  | "pending"
+  | "disabled"
+  | "awaiting-approval"
+  | "rejected";
+
+export interface McpServerInfo {
+  name: string;
+  /** Откуда сервер: user, project, local, plugin, claudeai, managed… */
+  scope?: string;
+  state: McpServerState;
+  /** Текст ошибки (failed). */
+  error?: string;
+  /** Имена инструментов (у подключённого). */
+  tools: string[];
+  /**
+   * Только у серверов `.mcp.json`, ждущих решения: что будет запущено — команда с
+   * аргументами (stdio) или адрес без query (http/sse). env и заголовки не отдаются.
+   */
+  launch?: string;
+}
+
+/** GET /api/projects/:id/mcp[?fresh=1] — серверы проекта глазами Claude Code. */
+export interface McpProjectStatus {
+  cwd: string;
+  servers: McpServerInfo[];
+  /** Когда Claude Code опрашивался (ISO); нет — ещё не опрашивался. */
+  checkedAt?: string;
+  /** Опрос не удался; servers тогда — от прошлого раза плюс одобрения. */
+  error?: string;
+}
+
+/** POST /api/projects/:id/mcp/toggle */
+export interface McpToggleRequest {
+  name: string;
+  enabled: boolean;
+}
+
+/** POST /api/projects/:id/mcp/approval — одобрить или отклонить сервер `.mcp.json`. */
+export interface McpApprovalRequest {
+  name: string;
+  approve: boolean;
+}
+
+/** GET /api/projects/:id/mcp/awaiting — быстро, без запуска Claude Code. */
+export interface McpAwaitingResponse {
+  names: string[];
 }
 
 // ── Git проекта: панель коммитов (/api/projects/:id/git/…) ──────────

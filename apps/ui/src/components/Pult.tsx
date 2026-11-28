@@ -10,6 +10,7 @@ import { ago } from "../time.ts";
 import { loadSessionTitles, projectName, sessionTitle } from "../titles.ts";
 import { drop, hideProject, isConductor, take, useChildren, useProjectSessions, workingProjects } from "../workspace.ts";
 import { GitButton } from "./GitButton.tsx";
+import { McpButton } from "./McpPanel.tsx";
 import { HistoryButton } from "./HistoryButton.tsx";
 import { HostBadges } from "./HostBadges.tsx";
 import { ProjectChoices } from "./ProjectChoices.tsx";
@@ -183,6 +184,7 @@ function Column(props: { projectId: string; onOpen: OpenFn }) {
         <span class="col-name">{projectName(props.projectId)}</span>
         <span class="grow" />
         <GitButton projectId={props.projectId} />
+        <McpButton projectId={props.projectId} />
         <Show when={history().length}>
           <HistoryButton
             open={historyOpen()}

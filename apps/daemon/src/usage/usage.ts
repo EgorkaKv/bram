@@ -1,7 +1,6 @@
-import { createRequire } from "node:module";
 import { homedir } from "node:os";
-import { fileURLToPath } from "node:url";
 import type { LiveStatus, ServerEvent, UsageLimits, UsageWindow } from "@bram/protocol";
+import { executableOption, loadClaudeSdk } from "../sources/claude-code/sdk.ts";
 
 /**
  * Лимиты подписки Claude — те же данные, что показывает `/usage` в Claude Code.
@@ -52,23 +51,8 @@ interface Sdk {
   query(args: { prompt: AsyncIterable<never>; options: Record<string, unknown> }): SdkQuery;
 }
 
-let sdk: Promise<Sdk> | undefined;
-
-/**
- * SDK берём тот, от которого зависит адаптер ACP: та же версия и тот же CLI, что у
- * живых сессий, и не нужно держать вторую копию зависимости в синхроне.
- */
-function loadSdk(): Promise<Sdk> {
-  sdk ??= (async () => {
-    const adapterPkg = fileURLToPath(import.meta.resolve("@agentclientprotocol/claude-agent-acp/package.json"));
-    const path = createRequire(adapterPkg).resolve("@anthropic-ai/claude-agent-sdk");
-    return (await import(path)) as Sdk;
-  })();
-  return sdk;
-}
-
 async function fetchRaw(): Promise<RawUsage> {
-  const { query } = await loadSdk();
+  const { query } = await loadClaudeSdk<Sdk>();
   let release!: () => void;
   const hold = new Promise<IteratorResult<never>>((r) => (release = () => r({ done: true, value: undefined })));
   // Поток ввода, который ничего не присылает: CLI ждёт сообщений, а мы только
@@ -80,7 +64,7 @@ async function fetchRaw(): Promise<RawUsage> {
       cwd: homedir(),
       persistSession: false,
       settingSources: [],
-      ...(process.env.CLAUDE_CODE_EXECUTABLE ? { pathToClaudeCodeExecutable: process.env.CLAUDE_CODE_EXECUTABLE } : {}),
+      ...executableOption(),
     },
   });
   let timer: ReturnType<typeof setTimeout> | undefined;

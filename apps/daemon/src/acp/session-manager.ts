@@ -78,6 +78,16 @@ export interface McpGrant {
   bind(sessionId: string): void;
 }
 
+/**
+ * Что агенту передать при старте и возобновлении сессии в папке cwd помимо MCP
+ * оркестрации. У Claude Code — запрет неодобренных серверов `.mcp.json`
+ * (sources/claude-code/mcp.ts).
+ */
+export type StartGate = (
+  agent: AgentKind,
+  cwd: string,
+) => Promise<{ meta?: Record<string, unknown>; mcpBlocked?: string[] }>;
+
 const NO_HOOKS: SessionHooks = {
   mcpServers: () => ({ servers: [], bind: () => {} }),
   isConductor: () => false,
@@ -107,6 +117,7 @@ export class SessionManager {
   private readonly permissions = new Map<string, PendingPermission>();
   private readonly processes = new Map<AgentKind, AcpAgentProcess>();
   private hooks: SessionHooks = NO_HOOKS;
+  private gate?: StartGate;
 
   constructor(
     private readonly registry: SourceRegistry,
@@ -128,6 +139,10 @@ export class SessionManager {
 
   setHooks(hooks: SessionHooks): void {
     this.hooks = hooks;
+  }
+
+  setStartGate(gate: StartGate): void {
+    this.gate = gate;
   }
 
   inspect(sessionId: string): SessionInspection | undefined {
@@ -182,7 +197,8 @@ export class SessionManager {
     const ctx = await this.process(agent).agent();
     if (req.images?.length) await this.requireImages(agent);
     const mcp = this.hooks.mcpServers({ conductor: req.conductor === true });
-    const res = await ctx.request("session/new", { cwd, mcpServers: mcp.servers, _meta: mcp.meta });
+    const gate = (await this.gate?.(agent, cwd)) ?? {};
+    const res = await ctx.request("session/new", { cwd, mcpServers: mcp.servers, _meta: mergeMeta(mcp.meta, gate.meta) });
     mcp.bind(res.sessionId);
     const projectId = source.projectIdForCwd(cwd);
     opts.beforeTrack?.(res.sessionId, projectId);
@@ -194,6 +210,7 @@ export class SessionManager {
       cwd,
       status: "idle",
       config: normalizeConfig(res.configOptions),
+      mcpBlocked: gate.mcpBlocked?.length ? gate.mcpBlocked : undefined,
     });
     for (const [configId, value] of Object.entries(req.config ?? {})) {
       await this.setConfig(res.sessionId, configId, value);
@@ -412,7 +429,14 @@ export class SessionManager {
     const ctx = await this.process(agent).agent();
     const mcp = this.hooks.mcpServers({ conductor: this.hooks.isConductor(sessionId), sessionId });
     mcp.bind(sessionId);
-    const res = await ctx.request("session/resume", { sessionId, cwd, mcpServers: mcp.servers, _meta: mcp.meta });
+    const gate = (await this.gate?.(agent, cwd)) ?? {};
+    const res = await ctx.request("session/resume", {
+      sessionId,
+      cwd,
+      mcpServers: mcp.servers,
+      _meta: mergeMeta(mcp.meta, gate.meta),
+    });
+    entry.live.mcpBlocked = gate.mcpBlocked?.length ? gate.mcpBlocked : undefined;
     entry.live.config = normalizeConfig(res.configOptions);
     // Модель первой: её смена может сбросить усилие и режим под возможности модели.
     const modelId = entry.live.config.find(isModelOption)?.id;
@@ -657,6 +681,24 @@ function activityOf(entry: Entry): string {
   if (entry.compacting) return "Compacting…";
   if (entry.task) return entry.task;
   return `${entry.verb ?? FALLBACK_VERB}…`;
+}
+
+/** Слить два `_meta`: вложенные объекты — рекурсивно, остальное — из b. */
+function mergeMeta(
+  a: Record<string, unknown> | undefined,
+  b: Record<string, unknown> | undefined,
+): Record<string, unknown> | undefined {
+  if (!a || !b) return a ?? b;
+  const out: Record<string, unknown> = { ...a };
+  for (const [k, v] of Object.entries(b)) {
+    const prev = out[k];
+    out[k] = isPlainObject(prev) && isPlainObject(v) ? mergeMeta(prev, v) : v;
+  }
+  return out;
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return !!v && typeof v === "object" && !Array.isArray(v);
 }
 
 function normalizeConfig(options: acp.SessionConfigOption[] | null | undefined): ConfigOption[] {

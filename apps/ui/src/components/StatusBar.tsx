@@ -1,7 +1,6 @@
 import { createMemo, For, Show } from "solid-js";
 import type { OpenFn } from "../App.tsx";
 import { live } from "../live.ts";
-import { LOOKS, look, setLook } from "../looks.ts";
 import { ATTENTION, isUrgent, stateOf, type UiState } from "../state.ts";
 import { projectName, sessionTitle } from "../titles.ts";
 import { unload, unloadable } from "../workspace.ts";
@@ -35,19 +34,7 @@ export function Counters() {
       <span class="count">{running()} в работе</span>
       <Loaded />
       <UsageMeter />
-      <LookPicker />
     </span>
-  );
-}
-
-/** Вид интерфейса (looks.ts): временный выбор, пока автор сравнивает варианты. */
-function LookPicker() {
-  return (
-    <label class="select look-picker" title="Вид интерфейса (можно и ?look=a в адресе)">
-      <select value={look()} onChange={(e) => setLook(e.currentTarget.value)}>
-        <For each={LOOKS}>{(l) => <option value={l.id}>{l.name}</option>}</For>
-      </select>
-    </label>
   );
 }
 

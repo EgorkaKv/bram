@@ -4,14 +4,19 @@
    (заголовки групп — 11px капсом, как в образцах песочницы). */
 
 :root {
-  /* Палитра VS Code (Dark), перенесена из песочницы (.sb в sandbox/sandbox.css). */
-  --bg: #191a1b; /* панели, чат */
-  --bg-2: #202122; /* поля ввода, карточки, полосы */
-  --bg-3: #2a2b2c; /* наведение, выделение */
-  --selected: #37373d;
-  --border: #2e2f30;
-  --text: #cccccc;
-  --text-dim: #8c8c8c;
+  /* Тёплая графитовая палитра в духе VS Code (бывший вариант вида «B · Мягче»).
+     Боковые панели, полосы и код темнее ленты — внимание на тексте; поле ввода,
+     карточки и меню — чуть светлее неё. */
+  --bg: #211f1d; /* лента, пульт */
+  --bg-2: #1a1917; /* боковые панели, полосы, код, поля ввода */
+  --bg-raised: #2a2826; /* поле ввода сообщения, карточки, меню, разрешения */
+  --bg-3: #2d2b28; /* наведение, кнопки */
+  --selected: #34312e;
+  --border: #2a2826; /* разделители — едва заметные */
+  --border-strong: #3a3734; /* рамки у поднятых поверхностей */
+  --text: #dad6cf;
+  --text-dim: #98938c; /* у B был #918c85; чуть светлее, чтобы на карточках держать 4.5:1 */
+  --scrollbar: #45423f;
   --accent: #4daafc; /* ссылки, фокус */
   --btn: #0078d4; /* основная кнопка, как в VS Code */
   --amber: #d97757; /* ждёт тебя = оранжевый Claude */
@@ -27,7 +32,7 @@
 * {
   box-sizing: border-box;
   scrollbar-width: thin;
-  scrollbar-color: #424242 transparent;
+  scrollbar-color: var(--scrollbar) transparent;
 }
 
 html,
@@ -260,6 +265,7 @@ button:disabled {
 }
 .btn:hover:not(:disabled) {
   border-color: var(--text-dim);
+  background: var(--selected);
 }
 .btn:disabled {
   opacity: 0.5;
@@ -420,12 +426,12 @@ button:disabled {
   flex: none;
   width: 300px;
   padding: 8px 12px 10px 6px;
-  background: var(--bg-2);
+  background: var(--bg-raised);
   border-radius: 6px;
   cursor: pointer;
 }
 .need:hover {
-  background: var(--bg-3);
+  background: var(--selected);
 }
 .sub.preview.error-text {
   color: var(--red);
@@ -506,7 +512,7 @@ button:disabled {
   cursor: pointer;
 }
 .card:hover {
-  background: var(--bg-2);
+  background: var(--bg-3);
 }
 .card.unread > .line > .title {
   font-weight: 600;
@@ -544,7 +550,7 @@ button:disabled {
   cursor: pointer;
 }
 .hist-row:hover {
-  background: var(--bg-2);
+  background: var(--bg-3);
   color: var(--text);
 }
 .icon.take {
@@ -581,7 +587,7 @@ button:disabled {
   border-radius: 4px;
 }
 .add-row:hover {
-  background: var(--bg-2);
+  background: var(--bg-3);
 }
 .add-list > .calm {
   padding: 3px 6px;
@@ -735,8 +741,8 @@ button:disabled {
   margin: 2px 8px 0 32px;
   padding: 4px;
   overflow-y: auto;
-  background: var(--bg);
-  border: 1px solid var(--border);
+  background: var(--bg-raised);
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
 }
 .menu .filter {
@@ -1058,8 +1064,8 @@ button:disabled {
   position: relative;
   max-width: 724px;
   padding: 8px 12px;
-  background: #23272e;
-  border: 1px solid #343b45;
+  background: color-mix(in srgb, var(--accent) 9%, var(--bg-raised));
+  border: 1px solid color-mix(in srgb, var(--accent) 12%, var(--border-strong));
   border-left: 3px solid var(--accent);
   border-radius: var(--radius);
   white-space: pre-wrap;
@@ -1259,7 +1265,7 @@ details.msg-system > summary {
 .perm {
   max-width: 724px;
   padding: 10px 12px;
-  background: var(--bg-2);
+  background: var(--bg-raised);
   border: 1px solid color-mix(in srgb, var(--amber) 45%, var(--border));
   border-radius: var(--radius);
 }
@@ -1318,8 +1324,8 @@ details.msg-system > summary {
   width: calc(100% - 24px);
   max-width: 760px;
   margin: 4px auto 12px;
-  background: var(--bg-2);
-  border: 1px solid #3c3c3c;
+  background: var(--bg-raised);
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
   transition: border-color 0.15s;
 }
@@ -1857,7 +1863,7 @@ details.msg-system > summary {
   display: block;
   width: 100%;
   padding: 10px 14px;
-  background: var(--bg-2);
+  background: var(--bg-raised);
   border: 1px solid var(--border);
   border-radius: 6px;
   text-align: left;
@@ -2025,4 +2031,148 @@ button.agent-card:hover {
     min-height: 32px;
     min-width: 32px;
   }
+}
+
+/* ── MCP: панель серверов проекта (McpPanel.tsx), значок в строке проекта, предупреждения ── */
+
+.mcp-btn.warn {
+  color: var(--amber);
+  opacity: 1;
+}
+.mcp-badge {
+  background: var(--amber);
+}
+.mcp-group-title {
+  padding: 10px 10px 4px;
+  color: var(--text-dim);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+.mcp-group-title.warn {
+  color: var(--amber);
+}
+summary.mcp-group-title {
+  cursor: pointer;
+}
+.mcp-server {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.mcp-server-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+}
+.mcp-name {
+  overflow: hidden;
+  min-width: 0;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mcp-scope {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--bg-3);
+  color: var(--text-dim);
+  font-size: 11px;
+}
+.mcp-actions {
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+.mcp-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-dim);
+}
+.mcp-dot.s-connected {
+  background: var(--green);
+}
+.mcp-dot.s-failed {
+  background: var(--red);
+}
+.mcp-dot.s-needs-auth,
+.mcp-dot.s-awaiting-approval {
+  background: var(--amber);
+}
+.mcp-dot.s-disabled,
+.mcp-dot.s-rejected {
+  background: transparent;
+  border: 1px solid var(--text-dim);
+}
+.mcp-state {
+  padding-left: 14px;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+.mcp-state.s-failed {
+  color: var(--red);
+}
+.mcp-state.s-needs-auth,
+.mcp-state.s-awaiting-approval {
+  color: var(--amber);
+}
+.mcp-error {
+  padding-left: 14px;
+  color: var(--red);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.mcp-launch {
+  margin: 4px 0 0 14px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: var(--bg);
+  color: var(--text-dim);
+  font-family: var(--mono);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.mcp-tools {
+  padding-left: 14px;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+.mcp-tools summary {
+  cursor: pointer;
+}
+.mcp-tool {
+  padding-left: 12px;
+  font-family: var(--mono);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.mcp-restart {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 10px 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+.mcp-restart-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.mcp-notice b {
+  color: var(--text);
+  font-weight: 600;
+}
+.mcp-server-head .mcp-name {
+  flex-shrink: 0;
+  max-width: calc(100% - 14px);
 }

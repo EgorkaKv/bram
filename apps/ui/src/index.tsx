@@ -1,11 +1,13 @@
 import { render } from "solid-js/web";
 import { App } from "./App.tsx";
+import { installLinkGuard } from "./links.ts";
 import { connectLive } from "./live.ts";
 import "./styles.css";
-import "./looks.css";
-import "./looks.ts";
 
 const root = document.getElementById("root")!;
+
+// Ссылки не уводят окно Bram: внешние — в браузер, остальные гасятся (links.ts).
+installLinkGuard();
 
 if (new URLSearchParams(location.search).has("mock")) {
   // Песочница интерфейса на фейковых данных: демон не нужен, в основной бандл не попадает.

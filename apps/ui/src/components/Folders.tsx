@@ -9,6 +9,7 @@ import { ago } from "../time.ts";
 import { projectName, sessionTitle } from "../titles.ts";
 import { drop, hideProject, isConductor, take, useChildren, useProjectSessions, workingProjects } from "../workspace.ts";
 import { GitButton } from "./GitButton.tsx";
+import { McpButton } from "./McpPanel.tsx";
 import { FilesButton } from "./FilesButton.tsx";
 import { HistoryButton } from "./HistoryButton.tsx";
 import { HostBadges } from "./HostBadges.tsx";
@@ -163,6 +164,7 @@ function Folder(props: {
         <Show when={!props.open && props.urgent}>{(st) => <StatusDot state={st()} />}</Show>
         <GitButton projectId={props.projectId} />
         <FilesButton open={filesOpen()} onToggle={toggleFiles} />
+        <McpButton projectId={props.projectId} />
         <Show when={history().length}>
           <HistoryButton open={props.open && historyOpen()} count={history().length} onToggle={toggleHistory} />
         </Show>

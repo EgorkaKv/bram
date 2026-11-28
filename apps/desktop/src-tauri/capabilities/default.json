@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Права главного окна",
   "windows": ["main"],
-  "permissions": ["core:default", "core:window:allow-request-user-attention", "notification:default"]
+  "permissions": ["core:default", "core:window:allow-request-user-attention", "notification:default", "opener:default"]
 }

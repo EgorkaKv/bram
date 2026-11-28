@@ -12,6 +12,9 @@ import {
   type GitPushRequest,
   type HandoffApplyRequest,
   type HandoffRequest,
+  type McpApprovalRequest,
+  type McpAwaitingResponse,
+  type McpToggleRequest,
   type ServerEvent,
   type PermissionAnswer,
   type PromptRequest,
@@ -35,6 +38,7 @@ import { Conductors } from "./orchestration/conductor.ts";
 import { LinkStore } from "./orchestration/links.ts";
 import { handleMcp } from "./orchestration/mcp.ts";
 import { ClaudeCodeSource } from "./sources/claude-code/index.ts";
+import { awaitingApproval, blockSettings, ClaudeMcp } from "./sources/claude-code/mcp.ts";
 import { SourceRegistry } from "./sources/registry.ts";
 import { UsageMonitor } from "./usage/usage.ts";
 import { WorkingSet } from "./working/working.ts";
@@ -58,6 +62,14 @@ const sessions = new SessionManager(registry, launchers, (event) => {
 });
 const conductors = new Conductors(new LinkStore(), sessions, registry, `http://127.0.0.1:${port}/mcp`);
 sessions.setHooks(conductors);
+// Claude Code: серверы .mcp.json без одобрения человека сессиям не запускать (sources/claude-code/mcp.ts).
+sessions.setStartGate(async (agent, cwd) => {
+  if (agent !== "claude-code") return {};
+  const blocked = await awaitingApproval(cwd);
+  if (!blocked.length) return {};
+  return { meta: { claudeCode: { options: { settings: blockSettings(blocked) } } }, mcpBlocked: blocked };
+});
+const mcp = new ClaudeMcp();
 const hosts = new RemoteHosts(publish);
 const handoffLinks = new HandoffLinks();
 
@@ -224,6 +236,34 @@ const server = Bun.serve({
         if (!op) throw new HttpError(404, `Неизвестная git-операция: ${req.params.op}`);
         await op();
         return Response.json(await gitStatus(cwd));
+      }),
+    },
+
+    // ── MCP-серверы проекта (Claude Code): статус, вкл/выкл, одобрение .mcp.json ──
+
+    "/api/projects/:projectId/mcp": guarded(async (req) =>
+      Response.json(
+        await mcp.status(await projectCwd(req.params.projectId), new URL(req.url).searchParams.get("fresh") === "1"),
+      ),
+    ),
+
+    // Быстро, без запуска Claude Code: для предупреждения в сессии и черновике.
+    "/api/projects/:projectId/mcp/awaiting": guarded(async (req) => {
+      const res: McpAwaitingResponse = { names: await awaitingApproval(await projectCwd(req.params.projectId)) };
+      return Response.json(res);
+    }),
+
+    "/api/projects/:projectId/mcp/toggle": {
+      POST: guarded(async (req) => {
+        const { name, enabled } = await readJson<McpToggleRequest>(req);
+        return Response.json(await mcp.toggle(await projectCwd(req.params.projectId), name, enabled));
+      }),
+    },
+
+    "/api/projects/:projectId/mcp/approval": {
+      POST: guarded(async (req) => {
+        const { name, approve } = await readJson<McpApprovalRequest>(req);
+        return Response.json(await mcp.approve(await projectCwd(req.params.projectId), name, approve));
       }),
     },
 

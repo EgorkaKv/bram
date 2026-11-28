@@ -2,6 +2,7 @@ import { createEffect, createSignal, For, Match, onCleanup, onMount, Show, Switc
 import { FileView } from "./components/FileView.tsx";
 import { Folders } from "./components/Folders.tsx";
 import { GitDock } from "./components/GitPanel.tsx";
+import { McpDock } from "./components/McpPanel.tsx";
 import { NewSessionView } from "./components/NewSessionView.tsx";
 import { Pult } from "./components/Pult.tsx";
 import { SessionView } from "./components/SessionView.tsx";
@@ -148,6 +149,7 @@ export function App() {
         <>
           <Pult onOpen={open} />
           <GitDock overlay />
+          <McpDock overlay />
         </>
       }
     >
@@ -199,6 +201,7 @@ export function App() {
             </For>
           </main>
           <GitDock />
+          <McpDock />
         </div>
         <Show when={!narrow()}>
           <StatusBar openIds={openIds()} onOpen={open} />

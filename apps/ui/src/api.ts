@@ -17,6 +17,8 @@ import type {
   HostInfo,
   InboxItem,
   LiveState,
+  McpAwaitingResponse,
+  McpProjectStatus,
   ProjectSummary,
   PromptImage,
   PromptRequest,
@@ -231,6 +233,25 @@ export const api = {
   ) => {
     const { hostId, id } = splitProject(projectId);
     return post<GitStatus>(hostId, `/api/projects/${enc(id)}/git/${op}`, body);
+  },
+  /** MCP-серверы проекта глазами Claude Code; fresh — опросить заново (несколько секунд). */
+  mcpStatus: (projectId: string, fresh = false) => {
+    const { hostId, id } = splitProject(projectId);
+    return request<McpProjectStatus>(hostId, `/api/projects/${enc(id)}/mcp${fresh ? "?fresh=1" : ""}`);
+  },
+  /** Серверы .mcp.json, ждущие одобрения (быстро, без запуска агента). */
+  mcpAwaiting: async (projectId: string) => {
+    const { hostId, id } = splitProject(projectId);
+    return (await request<McpAwaitingResponse>(hostId, `/api/projects/${enc(id)}/mcp/awaiting`)).names;
+  },
+  mcpToggle: (projectId: string, name: string, enabled: boolean) => {
+    const { hostId, id } = splitProject(projectId);
+    return post<McpProjectStatus>(hostId, `/api/projects/${enc(id)}/mcp/toggle`, { name, enabled });
+  },
+  /** Одобрить / отклонить сервер .mcp.json (пишется в .claude/settings.local.json проекта). */
+  mcpApproval: (projectId: string, name: string, approve: boolean) => {
+    const { hostId, id } = splitProject(projectId);
+    return post<McpProjectStatus>(hostId, `/api/projects/${enc(id)}/mcp/approval`, { name, approve });
   },
   /** Удалённые хосты (знает только локальный демон). */
   hosts: () => request<HostInfo[]>(null, "/api/hosts"),

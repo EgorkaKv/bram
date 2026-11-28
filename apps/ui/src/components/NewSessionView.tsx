@@ -6,6 +6,7 @@ import { live } from "../live.ts";
 import type { Selection } from "../App.tsx";
 import { projectName } from "../titles.ts";
 import { Composer } from "./Composer.tsx";
+import { McpNotice } from "./McpPanel.tsx";
 
 const MODE_KEY = "bram.newSessionMode";
 const CONDUCTOR_KEY = "bram.newSessionConductor";
@@ -106,6 +107,7 @@ export function NewSessionView(props: {
           </button>
         </div>
       </header>
+      <McpNotice projectId={props.projectId} />
       <div class="new-session">
         <Composer
           placeholder="Что сделать? Enter — запустить агента"

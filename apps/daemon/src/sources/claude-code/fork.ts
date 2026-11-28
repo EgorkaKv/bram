@@ -1,5 +1,4 @@
-import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
+import { loadClaudeSdk } from "./sdk.ts";
 
 /**
  * Форк сессии Claude Code: SDK `forkSession` (docs/reference/claude-code-and-acp.md,
@@ -15,20 +14,8 @@ interface ForkSdk {
   ): Promise<{ sessionId: string }>;
 }
 
-let sdk: Promise<ForkSdk> | undefined;
-
-/** SDK — тот, от которого зависит адаптер ACP (как в usage/usage.ts): та же версия, что у живых сессий. */
-function loadSdk(): Promise<ForkSdk> {
-  sdk ??= (async () => {
-    const adapterPkg = fileURLToPath(import.meta.resolve("@agentclientprotocol/claude-agent-acp/package.json"));
-    const path = createRequire(adapterPkg).resolve("@anthropic-ai/claude-agent-sdk");
-    return (await import(path)) as ForkSdk;
-  })();
-  return sdk;
-}
-
 /** dir — cwd проекта ровно как в логе: по нему SDK находит папку проекта. */
 export async function forkClaudeSession(sessionId: string, upToMessageId: string, dir: string): Promise<string> {
-  const { forkSession } = await loadSdk();
+  const { forkSession } = await loadClaudeSdk<ForkSdk>();
   return (await forkSession(sessionId, { upToMessageId, dir })).sessionId;
 }

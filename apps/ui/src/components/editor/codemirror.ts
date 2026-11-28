@@ -51,7 +51,7 @@ const theme = EditorView.theme(
     ".cm-activeLine": { backgroundColor: "#ffffff08" },
     ".cm-selectionMatch": { backgroundColor: "#add6ff26" },
     "&.cm-focused .cm-matchingBracket": { backgroundColor: "#0064001a", outline: "1px solid #888" },
-    ".cm-gutters": { backgroundColor: "var(--bg)", color: "#6e7681", border: "none" },
+    ".cm-gutters": { backgroundColor: "var(--bg)", color: "#6b665f", border: "none" },
     ".cm-activeLineGutter": { backgroundColor: "transparent", color: "var(--text)" },
     ".cm-lineNumbers .cm-gutterElement": { padding: "0 12px 0 16px" },
     ".cm-panels": { backgroundColor: "var(--bg-2)", color: "var(--text)" },

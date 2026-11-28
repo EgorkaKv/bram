@@ -241,3 +241,28 @@ Cooked, Crunched, Sautéed, Worked) — в Bram не используем.
   тем же именем → 1 («already exists»). JSON-вывода у `list`/`get` нет (текст с ✔/✘/⏸,
   `list` делает health-check ~1,5 с). Пишут в `~/.claude.json` / `.mcp.json` тем же механизмом
   CLI, что и `/mcp`. `local` пишется в проект текущего `cwd`.
+
+### MCP: одобрение `.mcp.json` в SDK/ACP-режиме (проверено 2026-11-28, те же версии)
+
+- Логика CLI (`claude.exe`, функции статуса одобрения): сервер `rejected`, если имя есть в
+  `disabledMcpjsonServers` **слитых** настроек (включая слой flag = `--settings` / опция SDK
+  `settings`); `approved` — если в `enabledMcpjsonServers` или `enableAllProjectMcpServers`;
+  иначе `pending`, а в non-interactive режиме при `settingSources` с `project` pending
+  превращается в `approved by non_interactive`. Pending остаётся pending только при
+  `CLAUDE_CODE_IGNORE_PERSISTED_TRUST` / `--ignore-persisted-trust`, но это выключает и все
+  записи о доверии к папкам — не годится.
+- **Рабочий способ:** передать неодобренные имена в flag-слой:
+  `settings: { disabledMcpjsonServers: [...] }` (у адаптера — `_meta.claudeCode.options.settings`,
+  адаптер сливает его в `settings` запроса). Проверено: такой сервер не запускается вовсе
+  (его команда не стартует), в `mcp_status` его нет; файлы настроек не меняются. Так делает
+  Bram (`apps/daemon/src/sources/claude-code/mcp.ts`) и для сессий, и для headless-опроса.
+- Какие серверы ждут решения, демон считает сам: `.mcp.json` от cwd вверх до корня диска
+  (корень не включается; ближний перекрывает дальний — как в коде CLI) + SDK
+  `resolveSettings({ cwd, settingSources })` — тот же движок слияния, что у CLI, без процесса,
+  ~100 мс. `sources[].path` у `local` — путь к `.claude/settings.local.json`.
+- Control-запрос `update_settings` (`Query.updateSettings`) пишет только ключи из allowlist
+  (`localSettings`: `outputStyle`), поэтому одобрение Bram пишет в `settings.local.json` сам
+  (чтение → правка двух ключей → запись через временный файл). gitignore CLI при этом не
+  обновляет.
+- Имена CLI сравнивает ещё и после нормализации; Bram — точным совпадением. Расхождение
+  безопасно: сервер, одобренный под «другим» написанием, Bram заблокирует.

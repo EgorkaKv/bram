@@ -15,7 +15,9 @@ import {
 import { api } from "../api.ts";
 import type { OpenFn } from "../App.tsx";
 import { saveDraft } from "../drafts.ts";
+import { projectCwd } from "../files.ts";
 import { hostName, hostOfProject, isOffline } from "../hosts.ts";
+import { fileLinkAt, resolveInside } from "../links.ts";
 import { debounce, emitLocal, inboxFor, isWorking, live, onLiveEvent, permissionsFor } from "../live.ts";
 import { windowFocused } from "../notify.ts";
 import { reconciled } from "../reconciled.ts";
@@ -31,6 +33,8 @@ import { Markdown } from "./Markdown.tsx";
 import { PermissionCard } from "./PermissionCard.tsx";
 import { StatusDot } from "./StatusDot.tsx";
 import { UsageLine } from "./UsageLine.tsx";
+import { McpNotice } from "./McpPanel.tsx";
+import { openMcpPanel } from "../mcp.ts";
 
 /** Чат одной сессии. Монтируется заново на каждую сессию в панели (For по объектам панелей в App). */
 export function SessionView(props: {
@@ -76,6 +80,21 @@ export function SessionView(props: {
   let scroller: HTMLDivElement | undefined;
   let stick = true;
   let lastTop = 0;
+  /**
+   * Ссылка на файл в ленте (`[a.ts](src/a.ts#L42)`) — во встроенный редактор, если файл в
+   * папке проекта (рядом с лентой); иначе ничего (уйти со страницы не даст общий перехват в links.ts).
+   */
+  const onFeedClick = (e: MouseEvent) => {
+    const link = fileLinkAt(e);
+    if (!link) return;
+    e.preventDefault();
+    void projectCwd(props.projectId).then((cwd) => {
+      const path = cwd && resolveInside(cwd, link.path);
+      // Рядом с лентой, а не вместо неё: читаешь ответ и смотришь файл.
+      if (path) props.onOpen({ projectId: props.projectId, sessionId: null, file: { hostId: hostOfProject(props.projectId), path } }, { split: true });
+    });
+  };
+
   const onScroll = () => {
     if (!scroller) return;
     const top = scroller.scrollTop;
@@ -236,6 +255,10 @@ export function SessionView(props: {
           <div class="chat-title">{detail.latest?.summary.title ?? sessionTitle(props.sessionId) ?? "Новая сессия"}</div>
           <div class="chat-sub">
             <span title={session()?.cwd}>{projectName(props.projectId)}</span>
+            <span>·</span>
+            <button class="link" title="MCP-серверы проекта" onClick={() => openMcpPanel(props.projectId)}>
+              MCP
+            </button>
             <Show when={statusText()}>
               <span>·</span>
               <span class={`status-text ${session()?.status ?? ""}`}>{statusText()}</span>
@@ -319,6 +342,7 @@ export function SessionView(props: {
           onClose={() => setHandoffOpen(false)}
         />
       </Show>
+      <McpNotice projectId={props.projectId} sessionId={props.sessionId} onRestart={() => void restart()} />
       <Show when={movedTo()}>
         {(l) => (
           <div class="notice">
@@ -357,7 +381,7 @@ export function SessionView(props: {
         <div class="error-text chat-error">{actionError()}</div>
       </Show>
 
-      <div class="feed" ref={scroller} onScroll={onScroll}>
+      <div class="feed" ref={scroller} onScroll={onScroll} onClick={onFeedClick}>
         <Show
           when={detail.latest}
           fallback={<div class="empty">{loadError() ?? (session() ? "Агент запускается…" : "Загрузка…")}</div>}
