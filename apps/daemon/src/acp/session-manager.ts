@@ -9,11 +9,12 @@ import type {
   LiveStatus,
   PermissionRequest,
   PromptImage,
+  QueueRemoveResponse,
   ServerEvent,
   StartSessionRequest,
   StartSessionResponse,
 } from "@bram/protocol";
-import { MAX_PROMPT_IMAGE_BASE64, MAX_PROMPT_IMAGES, PROMPT_IMAGE_TYPES } from "@bram/protocol";
+import { MAX_PROMPT_IMAGE_BASE64, MAX_PROMPT_IMAGES, MAX_QUEUED_PROMPTS, PROMPT_IMAGE_TYPES } from "@bram/protocol";
 import { HttpError } from "../http.ts";
 import type { SourceRegistry } from "../sources/registry.ts";
 import { AcpAgentProcess } from "./agent-process.ts";
@@ -39,6 +40,15 @@ interface Entry {
   taskSeq: number;
   /** toolCallId идущего сжатия контекста. */
   compacting?: string;
+  /** Очередь сообщений человека (в live.queue — без данных картинок). */
+  queue: QueuedItem[];
+}
+
+interface QueuedItem {
+  id: string;
+  text: string;
+  images: PromptImage[];
+  origin: InputOrigin;
 }
 
 /** Подпись, когда глагола нет; как у Claude Code. */
@@ -196,12 +206,34 @@ export class SessionManager {
     text: string,
     origin: InputOrigin = "human",
     images?: PromptImage[],
-  ): Promise<void> {
+  ): Promise<{ queued?: string }> {
     const prompt = buildPrompt(text, images, "Пустое сообщение");
     const entry = this.sessions.get(sessionId) ?? (await this.attach(projectId, sessionId));
     if (images?.length) await this.requireImages(entry.live.agent);
+    // Агент занят (или сессия переподключается) — сообщение человека ждёт в очереди.
+    // Дирижёр очередью не пользуется: он сам ждёт конца хода суб-сессии.
+    if (origin === "human" && (entry.inflight > 0 || entry.live.status === "starting")) {
+      if (entry.queue.length >= MAX_QUEUED_PROMPTS) {
+        throw new HttpError(409, `В очереди уже ${MAX_QUEUED_PROMPTS} сообщений`);
+      }
+      const id = crypto.randomUUID();
+      entry.queue.push({ id, text, images: images ?? [], origin });
+      this.changed(entry);
+      return { queued: id };
+    }
     await this.loadVerbs(entry);
     this.runPrompt(entry, prompt, origin);
+    return {};
+  }
+
+  /** Убрать сообщение из очереди. Возвращает его целиком (для «редактировать»). */
+  unqueue(sessionId: string, itemId: string): QueueRemoveResponse {
+    const entry = this.require(sessionId);
+    const i = entry.queue.findIndex((q) => q.id === itemId);
+    if (i < 0) throw new HttpError(404, "Сообщения уже нет в очереди");
+    const [item] = entry.queue.splice(i, 1);
+    this.changed(entry);
+    return { text: item!.text, images: item!.images };
   }
 
   /** Стоп. Стоп дирижёра останавливает и всё его дерево. */
@@ -226,14 +258,50 @@ export class SessionManager {
    */
   async close(sessionId: string): Promise<void> {
     const entry = this.require(sessionId);
-    const waiting = [...this.permissions.values()].some((p) => p.request.sessionId === sessionId);
-    if (entry.inflight > 0 || waiting || entry.live.status === "starting") {
-      throw new HttpError(409, "Сессия работает: сначала остановите её");
-    }
+    this.requireIdle(entry);
     const ctx = await this.process(entry.live.agent).agent();
     await ctx.request("session/close", { sessionId });
     this.sessions.delete(sessionId);
     this.emit({ type: "live-removed", sessionId });
+  }
+
+  /**
+   * Перезапустить сессию: session/close и сразу session/resume с тем же cwd. Claude Code
+   * поднимает новый процесс и перечитывает MCP-серверы и настройки; контекст — из лога.
+   * Настройки, выбранные в Bram (модель, режим, усилие), возвращаются как были; очередь
+   * сохраняется и продолжает ждать. Если во время перезапуска пришли новые сообщения
+   * (они встают в очередь), очередь трогается, как только сессия снова готова.
+   */
+  async restart(sessionId: string): Promise<void> {
+    const entry = this.require(sessionId);
+    this.requireIdle(entry);
+    const saved = entry.live.config.map((c) => [c.id, c.currentValue] as const);
+    const queuedBefore = entry.queue.length;
+    const ctx = await this.process(entry.live.agent).agent();
+    entry.live.error = undefined;
+    entry.live.suggestion = undefined;
+    this.setStatus(entry, "starting");
+    try {
+      await ctx.request("session/close", { sessionId });
+      const found = await this.registry.locateProject(entry.live.projectId);
+      if (found) entry.live.cwd = found.cwd;
+      await this.resume(entry);
+    } catch (err) {
+      this.sessions.delete(sessionId);
+      this.emit({ type: "live-removed", sessionId, reason: `Перезапуск не удался: ${errorMessage(err)}` });
+      throw err;
+    }
+    for (const [configId, value] of saved) {
+      const now = entry.live.config.find((c) => c.id === configId);
+      if (!now || now.currentValue === value || !now.options.some((o) => o.value === value)) continue;
+      await this.setConfig(sessionId, configId, value).catch((err: unknown) => {
+        console.warn(`[restart] ${configId}=${value}: ${errorMessage(err)}`);
+      });
+    }
+    entry.live.context = undefined;
+    this.setStatus(entry, "idle");
+    this.changed(entry);
+    if (entry.queue.length > queuedBefore) this.drain(entry);
   }
 
   async setConfig(sessionId: string, configId: string, value: string): Promise<void> {
@@ -278,6 +346,27 @@ export class SessionManager {
     }
   }
 
+  private requireIdle(entry: Entry): void {
+    const sessionId = entry.live.sessionId;
+    const waiting = [...this.permissions.values()].some((p) => p.request.sessionId === sessionId);
+    if (entry.inflight > 0 || waiting || entry.live.status === "starting") {
+      throw new HttpError(409, "Сессия работает: сначала остановите её");
+    }
+  }
+
+  /** Следующее сообщение очереди, если сессия свободна. */
+  private drain(entry: Entry): boolean {
+    if (entry.inflight > 0 || entry.live.status === "starting" || this.sessions.get(entry.live.sessionId) !== entry) {
+      return false;
+    }
+    const next = entry.queue.shift();
+    if (!next) return false;
+    this.runPrompt(entry, buildPrompt(next.text, next.images, "Пустое сообщение"), next.origin);
+    // runPrompt не шлёт событие, если статус и так running (очередь продолжает ход).
+    this.changed(entry);
+    return true;
+  }
+
   private require(sessionId: string): Entry {
     const entry = this.sessions.get(sessionId);
     if (!entry) throw new HttpError(404, "Сессия не подключена");
@@ -288,7 +377,7 @@ export class SessionManager {
     const parent = this.hooks.parentOf(live.sessionId);
     if (parent) Object.assign(live, parent);
     if (this.hooks.isConductor(live.sessionId)) live.conductor = true;
-    const entry: Entry = { live, inflight: 0, turnsDone: 0, taskSeq: 0 };
+    const entry: Entry = { live, inflight: 0, turnsDone: 0, taskSeq: 0, queue: [] };
     this.sessions.set(live.sessionId, entry);
     this.changed(entry);
     return entry;
@@ -300,16 +389,7 @@ export class SessionManager {
     const agent = found.source.agent;
     const entry = this.track({ sessionId, projectId, agent, cwd: found.cwd, status: "starting", config: [] });
     try {
-      const ctx = await this.process(agent).agent();
-      const mcp = this.hooks.mcpServers({ conductor: this.hooks.isConductor(sessionId), sessionId });
-      mcp.bind(sessionId);
-      const res = await ctx.request("session/resume", {
-        sessionId,
-        cwd: found.cwd,
-        mcpServers: mcp.servers,
-        _meta: mcp.meta,
-      });
-      entry.live.config = normalizeConfig(res.configOptions);
+      await this.resume(entry);
       this.setStatus(entry, "idle");
       return entry;
     } catch (err) {
@@ -317,6 +397,16 @@ export class SessionManager {
       this.emit({ type: "live-removed", sessionId });
       throw err;
     }
+  }
+
+  /** session/resume с cwd из лога сессии (папка проекта у Claude Code зависит от регистра). */
+  private async resume(entry: Entry): Promise<void> {
+    const { sessionId, agent, cwd } = entry.live;
+    const ctx = await this.process(agent).agent();
+    const mcp = this.hooks.mcpServers({ conductor: this.hooks.isConductor(sessionId), sessionId });
+    mcp.bind(sessionId);
+    const res = await ctx.request("session/resume", { sessionId, cwd, mcpServers: mcp.servers, _meta: mcp.meta });
+    entry.live.config = normalizeConfig(res.configOptions);
   }
 
   private runPrompt(entry: Entry, prompt: acp.ContentBlock[], origin: InputOrigin): void {
@@ -351,6 +441,10 @@ export class SessionManager {
         entry.turnsDone++;
         if (entry.inflight === 0) {
           entry.compacting = undefined;
+          // Ход закончился сам — следующее сообщение очереди. После ошибки или Стопа
+          // очередь ждёт человека. Статус при этом остаётся running: «Входящие» не
+          // получают «готово» за каждый промежуточный ход.
+          if (!entry.live.error && entry.live.stopReason !== "cancelled" && this.drain(entry)) return;
           // Статус меняем всегда через changed: stopReason мог обновиться и без смены статуса.
           entry.live.status = entry.live.error ? "error" : "idle";
           this.changed(entry);
@@ -464,6 +558,9 @@ export class SessionManager {
 
   private changed(entry: Entry): void {
     entry.live.activity = entry.inflight > 0 ? activityOf(entry) : undefined;
+    entry.live.queue = entry.queue.length
+      ? entry.queue.map((q) => ({ id: q.id, text: q.text, images: q.images.length }))
+      : undefined;
     this.emit({ type: "live-changed", session: entry.live });
   }
 

@@ -18,6 +18,8 @@ import type {
   ProjectSummary,
   PromptImage,
   PromptRequest,
+  PromptResponse,
+  QueueRemoveResponse,
   SessionDetail,
   SessionSummary,
   StartSessionRequest,
@@ -161,8 +163,13 @@ export const api = {
   prompt: (projectId: string, sessionId: string, text: string, images?: PromptImage[]) => {
     const { hostId, id } = splitProject(projectId);
     const body: PromptRequest = { text, images: images?.length ? images : undefined };
-    return post(hostId, `/api/projects/${enc(id)}/sessions/${enc(sessionId)}/prompt`, body);
+    return post<PromptResponse>(hostId, `/api/projects/${enc(id)}/sessions/${enc(sessionId)}/prompt`, body);
   },
+  /** Убрать сообщение из очереди сессии; ответ — само сообщение (текст и картинки). */
+  unqueue: (sessionId: string, itemId: string) =>
+    post<QueueRemoveResponse>(hostOfId(sessionId), `/api/sessions/${enc(sessionId)}/queue/${enc(itemId)}/remove`),
+  /** Перезапустить сессию (close + resume): агент перечитает MCP и настройки. 409, если работает. */
+  restartSession: (sessionId: string) => post(hostOfId(sessionId), `/api/sessions/${enc(sessionId)}/restart`),
   cancel: (sessionId: string) => post(hostOfId(sessionId), `/api/sessions/${enc(sessionId)}/cancel`),
   /** Выгрузить подключённую сессию из памяти; 409, если она работает. */
   closeSession: (sessionId: string) => post(hostOfId(sessionId), `/api/sessions/${enc(sessionId)}/close`),

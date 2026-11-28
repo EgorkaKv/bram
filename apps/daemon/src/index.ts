@@ -13,6 +13,7 @@ import {
   type ServerEvent,
   type PermissionAnswer,
   type PromptRequest,
+  type PromptResponse,
   type SetConfigRequest,
   type StartSessionRequest,
   type WorkingAddRequest,
@@ -277,11 +278,12 @@ const server = Bun.serve({
     "/api/projects/:projectId/sessions/:sessionId/prompt": {
       POST: guarded(async (req) => {
         const { text, images } = await readJson<PromptRequest>(req);
-        await sessions.send(req.params.projectId, req.params.sessionId, text, "human", images);
+        const { queued } = await sessions.send(req.params.projectId, req.params.sessionId, text, "human", images);
         if (!conductors.roleOf(req.params.sessionId).parentId) {
           working.add(req.params.sessionId, req.params.projectId);
         }
-        return Response.json({ ok: true }, { status: 202 });
+        const res: PromptResponse = { ok: true, queued };
+        return Response.json(res, { status: 202 });
       }),
     },
 
@@ -298,6 +300,19 @@ const server = Bun.serve({
         await sessions.close(req.params.sessionId);
         return Response.json({ ok: true });
       }),
+    },
+
+    // Перезапуск: close + resume с тем же cwd, чтобы Claude Code перечитал MCP и настройки.
+    "/api/sessions/:sessionId/restart": {
+      POST: guarded(async (req) => {
+        await sessions.restart(req.params.sessionId);
+        return Response.json({ ok: true });
+      }),
+    },
+
+    // Убрать сообщение из очереди сессии; ответ — само сообщение (для «редактировать»).
+    "/api/sessions/:sessionId/queue/:itemId/remove": {
+      POST: guarded(async (req) => Response.json(sessions.unqueue(req.params.sessionId, req.params.itemId))),
     },
 
     "/api/sessions/:sessionId/children": guarded(async (req) =>

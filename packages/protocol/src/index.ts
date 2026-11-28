@@ -174,6 +174,12 @@ export interface LiveSession {
    * предсказывает его после хода. Стирается новым сообщением.
    */
   suggestion?: string;
+  /**
+   * Очередь сообщений человека, отправленных, пока агент работал. Первое уходит само,
+   * когда ход закончился успешно; после ошибки или Стопа очередь ждёт. Картинки здесь
+   * только счётчиком: сами данные отдаёт `POST /api/sessions/:id/queue/:itemId/remove`.
+   */
+  queue?: QueuedPrompt[];
   conductor?: boolean;
   parentId?: string;
   parentProjectId?: string;
@@ -422,6 +428,29 @@ export interface StartSessionResponse {
   sessionId: string;
   projectId: string;
 }
+
+/** Сообщение в очереди сессии (см. LiveSession.queue). */
+export interface QueuedPrompt {
+  id: string;
+  text: string;
+  /** Сколько картинок едет с сообщением. */
+  images: number;
+}
+
+/** Ответ на сообщение: queued — id в очереди, если агент сейчас работает. */
+export interface PromptResponse {
+  ok: true;
+  queued?: string;
+}
+
+/** Убранное из очереди сообщение целиком: его можно вернуть в поле ввода. */
+export interface QueueRemoveResponse {
+  text: string;
+  images: PromptImage[];
+}
+
+/** Предел очереди сообщений одной сессии. */
+export const MAX_QUEUED_PROMPTS = 20;
 
 export interface PromptRequest {
   text: string;

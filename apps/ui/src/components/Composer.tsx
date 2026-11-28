@@ -17,7 +17,12 @@ const MAX_HEIGHT_SHARE = 0.5;
  * draftKey — ключ черновика: текст и картинки переживают уход из чата, текст — и перезагрузку.
  * suggestion — вероятный следующий ответ человека (prompt suggestion Claude Code): в пустом
  * поле виден серым вместо плейсхолдера, Tab подставляет его, Esc или начало ввода прячет.
+ * control — снаружи можно вернуть в поле текст и картинки (сообщение из очереди).
  */
+export interface ComposerControl {
+  fill(text: string, images: PromptImage[]): void;
+}
+
 export function Composer(props: {
   placeholder: string;
   onSend: (text: string, images: PromptImage[]) => Promise<unknown>;
@@ -26,6 +31,7 @@ export function Composer(props: {
   autofocus?: boolean;
   draftKey?: string;
   suggestion?: string;
+  control?: (c: ComposerControl) => void;
   children?: JSX.Element;
 }) {
   const [text, setText] = createSignal("");
@@ -99,6 +105,26 @@ export function Composer(props: {
     setImages((list) => list.filter((i) => i.id !== id));
     persist();
   };
+
+  const control: ComposerControl = {
+    fill(fillText, fillImages) {
+      // Своё недописанное не теряем: возвращённое сообщение встаёт перед ним.
+      const mine = text().trim();
+      setText(mine ? `${fillText}
+
+${mine}` : fillText);
+      const room = MAX_PROMPT_IMAGES - images().length;
+      const back = fillImages.map((i) => draftImage(`data:${i.mimeType};base64,${i.data}`, i.mimeType));
+      if (back.length > room) setError(`Не больше ${MAX_PROMPT_IMAGES} картинок в сообщении: лишние пропущены`);
+      setImages((list) => [...back.slice(0, Math.max(0, room)), ...list]);
+      persist();
+      queueMicrotask(() => {
+        textarea?.focus();
+        resize();
+      });
+    },
+  };
+  onMount(() => props.control?.(control));
 
   const canSend = () => !sending() && (!!text().trim() || images().length > 0);
 
@@ -225,7 +251,9 @@ export function Composer(props: {
             ■
           </button>
         </Show>
-        <button class="send" disabled={!canSend()} onClick={() => void send()} title="Отправить (Enter)">
+        <button class="send" disabled={!canSend()} onClick={() => void send()}
+          title={props.busy ? "В очередь: уйдёт, когда агент закончит ход (Enter)" : "Отправить (Enter)"}
+        >
           {sending() ? "…" : "↑"}
         </button>
       </div>

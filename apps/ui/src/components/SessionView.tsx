@@ -1,4 +1,4 @@
-import type { ChildSession, LiveStatus, SessionItem } from "@bram/protocol";
+import type { ChildSession, LiveStatus, QueuedPrompt, SessionItem } from "@bram/protocol";
 import { createEffect, createResource, createSignal, For, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
 import { api } from "../api.ts";
 import type { OpenFn } from "../App.tsx";
@@ -9,8 +9,8 @@ import { reconciled } from "../reconciled.ts";
 import { activeElsewhere as ranElsewhere, stateOf } from "../state.ts";
 import { ago } from "../time.ts";
 import { projectName, sessionTitle } from "../titles.ts";
-import { take, useChildren } from "../workspace.ts";
-import { Composer } from "./Composer.tsx";
+import { canUnload, take, useChildren } from "../workspace.ts";
+import { Composer, type ComposerControl } from "./Composer.tsx";
 import { AgentsChip } from "./AgentMap.tsx";
 import { canHandoff, handoffOf, HandoffPanel } from "./Handoff.tsx";
 import { ConfigBar } from "./ConfigBar.tsx";
@@ -131,6 +131,32 @@ export function SessionView(props: {
     }
   };
 
+  const [restarting, setRestarting] = createSignal(false);
+  const restart = async () => {
+    setRestarting(true);
+    setActionError(undefined);
+    try {
+      await api.restartSession(props.sessionId);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setRestarting(false);
+    }
+  };
+
+  let composer: ComposerControl | undefined;
+  const queue = () => session()?.queue ?? [];
+  /** Убрать из очереди; edit — вернуть текст и картинки в поле ввода. */
+  const unqueue = async (item: QueuedPrompt, edit: boolean) => {
+    setActionError(undefined);
+    try {
+      const back = await api.unqueue(props.sessionId, item.id);
+      if (edit) composer?.fill(back.text, back.images);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const openParent = () => {
     const id = parentId();
     if (id) props.onOpen({ projectId: parentProjectId(), sessionId: id });
@@ -193,6 +219,16 @@ export function SessionView(props: {
               title="Продолжить эту сессию на удалённом хосте: код + контекст + новая сессия там"
             >
               → VM
+            </button>
+          </Show>
+          <Show when={session() && (canUnload(props.sessionId) || restarting())}>
+            <button
+              class="btn small"
+              disabled={restarting() || offline()}
+              onClick={() => void restart()}
+              title="Перезапустить агента для этой сессии: Claude Code перечитает MCP-серверы и настройки, контекст сохранится"
+            >
+              {restarting() ? "Перезапуск…" : "Перезапустить"}
             </button>
           </Show>
           <Show when={summary() && !isConductor() && !session()}>
@@ -286,8 +322,51 @@ export function SessionView(props: {
           мешать друг другу.
         </div>
       </Show>
+      <Show when={queue().length}>
+        <div class="queue">
+          <div class="queue-head">
+            <Show
+              when={busy() || session()?.status === "starting"}
+              fallback={
+                <span class="queue-paused">
+                  Очередь ждёт: ход прервался. Следующее отправленное сообщение уйдёт сразу, очередь — после него.
+                </span>
+              }
+            >
+              В очереди — уйдёт по порядку, когда агент закончит ход
+            </Show>
+          </div>
+          <For each={queue()}>
+            {(item) => (
+              <div class="queue-item">
+                <span class="queue-text" title={item.text}>
+                  {item.text || "(без текста)"}
+                </span>
+                <Show when={item.images}>
+                  <span class="queue-images" title="Картинки поедут вместе с текстом">
+                    +{item.images} карт.
+                  </span>
+                </Show>
+                <button class="icon" onClick={() => void unqueue(item, true)} title="Редактировать: вернуть в поле ввода">
+                  ✎
+                </button>
+                <button class="icon" onClick={() => void unqueue(item, false)} title="Убрать из очереди">
+                  ×
+                </button>
+              </div>
+            )}
+          </For>
+        </div>
+      </Show>
       <Composer
-        placeholder={session() ? "Сообщение агенту… (Enter — отправить)" : "Продолжить сессию… (Enter — отправить)"}
+        control={(c) => (composer = c)}
+        placeholder={
+          busy()
+            ? "Агент работает: сообщение встанет в очередь (Enter)"
+            : session()
+              ? "Сообщение агенту… (Enter — отправить)"
+              : "Продолжить сессию… (Enter — отправить)"
+        }
         busy={busy()}
         autofocus={props.focused}
         draftKey={`session:${props.sessionId}`}

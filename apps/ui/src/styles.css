@@ -1881,3 +1881,56 @@ button.agent-card:hover {
 .agent-feed .io {
   white-space: pre-wrap;
 }
+
+/* ── Очередь сообщений над полем ввода (SessionView) ── */
+.queue {
+  flex: none;
+  width: calc(100% - 24px);
+  max-width: 760px;
+  margin: 0 auto 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.queue-head {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.queue-paused {
+  color: var(--amber);
+}
+.queue-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 10px;
+  border: 1px dashed var(--border);
+  background: var(--bg-2);
+  border-radius: 6px;
+  font-size: 13px;
+}
+.queue-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.queue-images {
+  font-size: 11px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+/* Полоса поля ввода на узкой панели: длинные селекты (модель, режим) сжимаются
+   с многоточием, кнопки ↑ / ■ не уезжают за край. */
+.composer-bar > .select {
+  min-width: 0;
+  flex-shrink: 1;
+}
+.composer-bar > .select select {
+  max-width: min(220px, 100%);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
