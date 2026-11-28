@@ -76,3 +76,7 @@ bun run deploy:vm    # обновить демон на VM (ssh hetzner), docs/d
 ```
 
 Перед завершением работы: `bun run typecheck` и `bun run lint` без ошибок.
+
+Выкатка автору (`bun run release:local`) — только с его согласия и **не из сессии, которую
+автор ведёт через стабильный Bram**: перезапуск демона убивает её процесс посреди хода.
+Подробности — [docs/dev-setup.md](docs/dev-setup.md).
