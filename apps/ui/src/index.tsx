@@ -2,6 +2,8 @@ import { render } from "solid-js/web";
 import { App } from "./App.tsx";
 import { connectLive } from "./live.ts";
 import "./styles.css";
+import "./looks.css";
+import "./looks.ts";
 
 const root = document.getElementById("root")!;
 
