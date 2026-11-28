@@ -146,3 +146,91 @@ Cooked, Crunched, Sautéed, Worked) — в Bram не используем.
 - Bram: демон держит последнюю подсказку в `LiveSession.suggestion` (событие
   `live-changed`), стирает при новом сообщении; Composer показывает её плейсхолдером,
   Tab подставляет, Esc или ввод прячут.
+
+## Форк сессии и управление MCP (проверено 2026-11-28, Claude Code 2.1.326, SDK 0.3.326, адаптер 0.108.1)
+
+Проверяли запуском во временном `CLAUDE_CONFIG_DIR` (SDK и CLI его уважают), модель не
+вызывалась. Пути: SDK = `@anthropic-ai/claude-agent-sdk` из зависимостей адаптера.
+
+### Форк
+
+- **SDK `forkSession(sessionId, { upToMessageId?, title?, dir? })`** (`sdk.d.ts:902`) — чисто
+  файловая операция, без процесса CLI и без логина. Источник ищется во всех проектах (или в
+  `dir`). Новый файл кладётся **в ту же папку проекта**, что и источник: `<newId>.jsonl`.
+  Источник читается в память целиком: на файле 425 МБ будет такой же пик памяти.
+- `upToMessageId` — `uuid` любой записи цепочки (не `message.id`), включительно. Можно
+  указать assistant-запись, user-промпт (тогда форк кончается вопросом без ответа) или
+  `system`, например `stop_hook_summary` между ходами. Чтобы получить «форк до сообщения X»,
+  берите `parentUuid` промпта X. Точка посреди хода оставляет висящий `tool_use`.
+- Формат форка: в каждой записи новые `uuid`/`parentUuid`, `sessionId` = новый id,
+  `timestamp`, `cwd`, `message.id` остаются исходными, плюс
+  **`forkedFrom: { sessionId: <источник>, messageUuid: <исходный uuid> }`**. Уже в первой
+  строке, поэтому «форк от» читается из головы файла. В конце — `custom-title`:
+  `title` или «<customTitle | aiTitle источника> (fork)». Не копируются `ai-title`,
+  `file-history-snapshot` (в форке нет undo для /rewind), `queue-operation`,
+  `last-prompt`, сайдчейны и субагенты. Копируются `attachment`, `system`, `atis-latch`,
+  `tools-used`. Если у источника были `derived-from`/data-flow, пишется ещё
+  `derived-from` с `via:"fork"`.
+- **ACP `session/fork`** (unstable в схеме v1, у адаптера `sessionCapabilities.fork`,
+  `acp-agent.js:732`, `fork-session.js:129`) = SDK `forkSession` + сразу поднимает новую
+  живую сессию (процесс claude.exe) с `params.cwd`. Ответ: `{ sessionId, modes, configOptions }`.
+  Точка форка — только через `_meta.jetbrains.air.fork = { version: 1, messageId }`
+  (`fork-session.js:7`). `messageId` = API `message.id` assistant-сообщения (`msg_…`, весь
+  ответ, до последнего блока) или `uuid` записи. `cursorId` отклоняется (-32602). Источник
+  не обязан быть живым. В Bram `ctx.request("session/fork", …)` проходит по
+  строковой перегрузке.
+- Через `_meta.claudeCode.options` (`resume` + `forkSession` + `resumeSessionAt`) делать нельзя:
+  адаптер (`acp-agent.js:7452`) вернёт клиенту id источника, а CLI запишет форк в новый файл.
+
+### MCP: где лежит конфиг
+
+- user: `~/.claude.json` → `mcpServers`. local: `~/.claude.json` →
+  `projects["C:/путь/проекта"].mcpServers` (ключ — путь с прямыми слешами; cwd с `\`
+  нормализуется в тот же ключ). project: `<проект>/.mcp.json` → `mcpServers`.
+  Плагины — `source: "plugin"`. Managed: `managed-mcp.json` в `C:\Program Files\ClaudeCode`
+  (Linux `/etc/claude-code`); если он есть, CLI отдаёт ему исключительный контроль (по строкам
+  claude.exe, не запускали).
+- **Вкл/выкл (`/mcp disable`, control `mcp_toggle`)** пишет
+  `projects[<проект>].disabledMcpServers` в `~/.claude.json` для сервера любой области, включая
+  `.mcp.json`. Запись идёт через собственный механизм CLI с блокировкой. `enabledMcpServers` —
+  только для встроенных серверов, выключенных по умолчанию.
+- **Одобрение `.mcp.json`**: `enabledMcpjsonServers` / `disabledMcpjsonServers` /
+  `enableAllProjectMcpServers` в settings (`.claude/settings.local.json`; старые значения из
+  `~/.claude.json` CLI сам переносит туда). Сервер из `disabledMcpjsonServers` («rejected») в
+  `mcp_status` не виден вовсе, `mcp_toggle` отвечает `Server not found`. **В SDK/ACP-режиме
+  неодобренный (pending) `.mcp.json`-сервер считается одобренным** (ветка `non_interactive`,
+  если `settingSources` содержит `project`). Проверено: он подключился без всякого одобрения.
+  А `claude mcp list` (интерактивная логика) показывает его как «⏸ Pending approval».
+
+### MCP: живая сессия и headless
+
+- Методы `Query` SDK: `mcpServerStatus()` (`mcp_status`), `toggleMcpServer(name, enabled)`
+  (`mcp_toggle`), `reconnectMcpServer(name)` (`mcp_reconnect`), `setMcpServers(record)`
+  (`mcp_set_servers`, `sdk.d.ts:3344–3554`). Статус: `name`, `status`
+  (`connected|failed|needs-auth|pending|disabled`), `error`, `scope`/`source`
+  (`user|project|local|dynamic|plugin|claudeai|managed…`), `tools[{name, description, annotations}]`,
+  `config` (у stdio может содержать `env`, у http — `headers`: перед UI вырезать).
+- **Пустой headless `query()` (как в usage.ts) отвечает на всё это без модели и даже без
+  логина.** Нужны `cwd` проекта и `settingSources: ["user","project","local"]` (с `[]` список
+  пуст). При этом CLI **поднимает все MCP-серверы проекта** и **запускает хуки SessionStart
+  пользователя**. Хуки глушит `settings: { disableAllHooks: true }` (проверено). Первый
+  ответ — сразу, все `pending`. `connected`/`failed` — через 1–6 с, поэтому опрашивать до
+  исчезновения `pending`.
+- `toggleMcpServer` в одном процессе сразу меняет статус в нём же и пишет `disabledMcpServers`.
+  **Уже запущенные сессии изменения не видят** (их статус в памяти), новые — видят.
+  Значит, сценарий «выключить в headless + перезапустить сессию (close + resume)» работает.
+  `reconnectMcpServer` для упавшего сервера бросает ошибку с текстом причины.
+  `setMcpServers({...})` добавляет серверы области `dynamic` только в этом процессе,
+  `setMcpServers({})` их убирает. Конфиг пользователя это не трогает.
+- **Через ACP** эти методы клиенту не выставлены. Есть только промпт `/mcp`,
+  `/mcp enable|disable|reconnect <name>|all` (`mcp-command.js:18`, `:272`). Адаптер выполняет
+  его через control API и подменяет ответ markdown-списком в `agent_message_chunk`. Но это
+  ход сессии: в JSONL, скорее всего, попадает исходный вывод локальной команды CLI (не
+  проверяли). Плюс уведомления о падении старта клиентских MCP-серверов
+  (`_meta.claudeCode.kind = "mcpServerStatus"`, `acp-agent.js:1352`).
+- **CLI `claude mcp`** (тот же claude.exe из SDK-пакета): `add-json [-s local|user|project]
+  <name> '<json>'`, `remove <name> [-s …]` (без `-s` удаляет оттуда, где найдёт),
+  `get <name>`, `list`, `reset-project-choices`. Код возврата: 0 — успех; повторный `add` с
+  тем же именем → 1 («already exists»). JSON-вывода у `list`/`get` нет (текст с ✔/✘/⏸,
+  `list` делает health-check ~1,5 с). Пишут в `~/.claude.json` / `.mcp.json` тем же механизмом
+  CLI, что и `/mcp`. `local` пишется в проект текущего `cwd`.
