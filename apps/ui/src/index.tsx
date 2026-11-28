@@ -14,3 +14,9 @@ if (new URLSearchParams(location.search).has("mock")) {
   connectLive();
   render(() => <App />, root);
 }
+
+// PWA для телефона (docs/design/mobile.md): только собранный UI и только в безопасном
+// контексте (https в tailnet или localhost), чтобы не мешать HMR в разработке.
+if (import.meta.env.PROD && "serviceWorker" in navigator && window.isSecureContext) {
+  void navigator.serviceWorker.register("/sw.js").catch((err: unknown) => console.warn("service worker:", err));
+}

@@ -9,6 +9,7 @@ import { StatusBar } from "./components/StatusBar.tsx";
 import { type FileRef, sameFile } from "./files.ts";
 import { hosts } from "./hosts.ts";
 import { debounce, live, onLiveEvent } from "./live.ts";
+import { narrow } from "./narrow.ts";
 import { setupNotifications } from "./notify.ts";
 import { loadProjectNames, loadSessionTitles } from "./titles.ts";
 
@@ -64,7 +65,8 @@ export function App() {
   });
 
   const open: OpenFn = (sel, e) => {
-    const split = e instanceof MouseEvent ? e.ctrlKey || e.metaKey : !!e?.split;
+    // На телефоне панель одна: «рядом» некуда.
+    const split = !narrow() && (e instanceof MouseEvent ? e.ctrlKey || e.metaKey : !!e?.split);
     const list = panes();
     setMode("session");
     const at = list.findIndex((p) => same(p, sel));
@@ -90,6 +92,29 @@ export function App() {
 
   /** Новая сессия стартовала из черновика: черновик заменяется сессией. */
   const replace = (i: number, sel: Selection) => setPanes(panes().map((p, j) => (j === i ? sel : p)));
+
+  // Узкий экран — одна панель: оставить ту, что в фокусе.
+  createEffect(() => {
+    if (narrow() && panes().length > 1) {
+      setPanes([panes()[Math.min(focus(), panes().length - 1)]!]);
+      setFocus(0);
+    }
+  });
+
+  // «Назад» браузера (и жест «назад» Android) из сессии ведёт на пульт.
+  createEffect(() => {
+    const inSession = mode() === "session" && panes().length > 0;
+    const marked = (history.state as { bram?: string } | null)?.bram === "session";
+    if (inSession && !marked) history.pushState({ bram: "session" }, "");
+    else if (!inSession && marked) history.back();
+  });
+  onMount(() => {
+    const onPop = () => {
+      if ((history.state as { bram?: string } | null)?.bram !== "session" && mode() === "session") setMode("pult");
+    };
+    window.addEventListener("popstate", onPop);
+    onCleanup(() => window.removeEventListener("popstate", onPop));
+  });
 
   setupNotifications();
   loadProjectNames();
@@ -128,7 +153,9 @@ export function App() {
     >
       <div class="layout">
         <div class="layout-body">
-          <Folders openIds={openIds()} onOpen={open} onHome={() => setMode("pult")} />
+          <Show when={!narrow()}>
+            <Folders openIds={openIds()} onOpen={open} onHome={() => setMode("pult")} />
+          </Show>
           <main class="panes">
             <For each={panes()}>
               {(p, i) => (
@@ -173,7 +200,9 @@ export function App() {
           </main>
           <GitDock />
         </div>
-        <StatusBar openIds={openIds()} onOpen={open} />
+        <Show when={!narrow()}>
+          <StatusBar openIds={openIds()} onOpen={open} />
+        </Show>
       </div>
     </Show>
   );

@@ -1957,3 +1957,72 @@ button.agent-card:hover {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+
+/* ── Телефон (docs/design/mobile.md) ───────────
+   Узкий экран: пульт прокручивается целиком, карточки и проекты идут столбиком;
+   в сессии — одна панель на всю ширину (папки и статус-бар убирает App.tsx). */
+@media (max-width: 700px) {
+  .pult {
+    overflow-y: auto;
+  }
+  .pult-top {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: 40px;
+    gap: 4px 12px;
+    padding: 8px 12px;
+  }
+  .need-strip {
+    padding: 8px 12px 12px;
+  }
+  .need-cards {
+    flex-direction: column;
+    overflow-x: visible;
+  }
+  .need {
+    width: auto;
+  }
+  .cols {
+    flex-direction: column;
+    flex: none;
+    gap: 16px;
+    padding: 8px 12px 24px;
+    overflow: visible;
+  }
+  .col {
+    flex: none;
+    min-width: 0;
+    max-width: none;
+  }
+  .col-body {
+    overflow: visible;
+  }
+  .chat-head {
+    flex-wrap: wrap;
+    padding: 6px 8px 6px 12px;
+  }
+  .feed > * {
+    padding: 0 12px;
+  }
+  /* У пузыря свой padding вместо отступа ленты — отступ от краёв экрана полями. */
+  .feed > .msg-user {
+    margin-inline: 8px;
+  }
+  .composer {
+    width: calc(100% - 16px);
+    margin: 4px auto 8px;
+  }
+}
+
+/* Сенсорный экран: наведения нет — действия «по наведению» видны всегда
+   (кроме узких строк дерева папок, там они встают на место времени). */
+@media (hover: none) {
+  .hover-only {
+    visibility: visible;
+  }
+  .icon,
+  .btn.small {
+    min-height: 32px;
+    min-width: 32px;
+  }
+}
