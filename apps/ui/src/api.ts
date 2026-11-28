@@ -8,6 +8,8 @@ import type {
   FileWriteRequest,
   FileWriteResponse,
   FolderInfo,
+  ForkRequest,
+  ForkResponse,
   GitStatus,
   HandoffLink,
   HandoffRequest,
@@ -164,6 +166,13 @@ export const api = {
     const { hostId, id } = splitProject(projectId);
     const body: PromptRequest = { text, images: images?.length ? images : undefined };
     return post<PromptResponse>(hostId, `/api/projects/${enc(id)}/sessions/${enc(sessionId)}/prompt`, body);
+  },
+  /** Форк сессии до точки SessionItem.forkAt; форк — в том же проекте (и на том же хосте). */
+  fork: async (projectId: string, sessionId: string, upToMessageId: string) => {
+    const { hostId, id } = splitProject(projectId);
+    const body: ForkRequest = { upToMessageId };
+    const res = await post<ForkResponse>(hostId, `/api/projects/${enc(id)}/sessions/${enc(sessionId)}/fork`, body);
+    return tagged(hostId, res, res.sessionId);
   },
   /** Убрать сообщение из очереди сессии; ответ — само сообщение (текст и картинки). */
   unqueue: (sessionId: string, itemId: string) =>

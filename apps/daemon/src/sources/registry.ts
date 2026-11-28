@@ -42,6 +42,14 @@ export class SourceRegistry {
     return null;
   }
 
+  async fork(projectId: string, sessionId: string, upToMessageId: string): Promise<string | null> {
+    for (const source of this.sources) {
+      const id = await source.fork?.(projectId, sessionId, upToMessageId);
+      if (id) return id;
+    }
+    return null;
+  }
+
   source(agent: AgentKind): AgentSource | undefined {
     return this.sources.find((s) => s.agent === agent);
   }

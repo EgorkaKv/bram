@@ -37,6 +37,12 @@ export interface AgentSource {
    * задачи in_progress из TodoWrite/TaskUpdate). Подпись работающей сессии. Необязательно.
    */
   activeTask?(projectId: string, sessionId: string): Promise<string | undefined>;
+  /**
+   * Форк сессии: новая сессия в том же проекте с историей до записи upToMessageId
+   * (SessionItem.forkAt) включительно. Возвращает id форка; null — сессия не этого
+   * источника. Необязательно.
+   */
+  fork?(projectId: string, sessionId: string, upToMessageId: string): Promise<string | null>;
   /** Глаголы для подписи хода («Cogitating…») с учётом настроек агента для папки cwd. */
   spinnerVerbs?(cwd: string): Promise<readonly string[]>;
   /**

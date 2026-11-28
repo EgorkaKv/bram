@@ -1085,6 +1085,29 @@ button:disabled {
 .copy:hover {
   color: var(--text);
 }
+/* Кнопки у сообщения (форк, копировать): одна полоса в углу, видна при наведении. */
+.msg-actions {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  display: flex;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity 0.1s;
+}
+.msg-actions .copy {
+  position: static;
+  opacity: 1;
+}
+.msg-actions .copy:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.msg-user:hover .msg-actions,
+.msg-assistant:hover > .msg-actions,
+.msg-actions:focus-within {
+  opacity: 1;
+}
 .msg-assistant {
   position: relative;
   line-height: 1.6;

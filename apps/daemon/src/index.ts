@@ -5,6 +5,8 @@ import {
   type AddFolderRequest,
   type FileWriteRequest,
   type FolderInfo,
+  type ForkRequest,
+  type ForkResponse,
   type GitCommitRequest,
   type GitPathsRequest,
   type GitPushRequest,
@@ -284,6 +286,20 @@ const server = Bun.serve({
         }
         const res: PromptResponse = { ok: true, queued };
         return Response.json(res, { status: 202 });
+      }),
+    },
+
+    // Форк: новая сессия в том же проекте с историей до точки (SessionItem.forkAt).
+    "/api/projects/:projectId/sessions/:sessionId/fork": {
+      POST: guarded(async (req) => {
+        const { upToMessageId } = await readJson<ForkRequest>(req);
+        if (typeof upToMessageId !== "string" || !upToMessageId) throw new HttpError(400, "Нужен upToMessageId");
+        const { projectId, sessionId } = req.params;
+        const forked = await registry.fork(projectId, sessionId, upToMessageId);
+        if (!forked) throw new HttpError(404, "Сессия не найдена");
+        working.add(forked, projectId);
+        const res: ForkResponse = { sessionId: forked, projectId };
+        return Response.json(res);
       }),
     },
 

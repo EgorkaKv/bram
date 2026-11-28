@@ -32,12 +32,19 @@ export interface SessionSummary {
   /** Суб-сессия: id дирижёра, который её запустил (может быть в другом проекте). */
   parentId?: string;
   parentProjectId?: string;
+  /** Сессия — форк: id исходной сессии (она в том же проекте). */
+  forkedFrom?: string;
 }
 
 /** Нормализованный элемент ленты сессии: не зависит от формата конкретного агента. */
 export type SessionItem =
-  | { kind: "user"; id: string; ts?: string; text: string }
-  | { kind: "assistant"; id: string; ts?: string; text: string }
+  /**
+   * forkAt — точка форка (`upToMessageId` для POST …/fork). У user — запись перед
+   * сообщением («форк до этого сообщения»), у assistant — последняя запись хода.
+   * Нет — форкать отсюда нельзя (первое сообщение, ход посреди вызова инструмента).
+   */
+  | { kind: "user"; id: string; ts?: string; text: string; forkAt?: string }
+  | { kind: "assistant"; id: string; ts?: string; text: string; forkAt?: string }
   | {
       kind: "tool";
       id: string;
@@ -425,6 +432,18 @@ export interface StartSessionRequest {
 }
 
 export interface StartSessionResponse {
+  sessionId: string;
+  projectId: string;
+}
+
+/** POST /api/projects/:p/sessions/:s/fork: новая сессия с историей до точки включительно. */
+export interface ForkRequest {
+  /** SessionItem.forkAt. */
+  upToMessageId: string;
+}
+
+/** Форк лежит в том же проекте, что и исходная сессия. */
+export interface ForkResponse {
   sessionId: string;
   projectId: string;
 }

@@ -1,14 +1,27 @@
 import type { ChildSession, LiveStatus, QueuedPrompt, SessionItem } from "@bram/protocol";
-import { createEffect, createResource, createSignal, For, Match, on, onCleanup, onMount, Show, Switch } from "solid-js";
+import {
+  createEffect,
+  createMemo,
+  createResource,
+  createSignal,
+  For,
+  Match,
+  on,
+  onCleanup,
+  onMount,
+  Show,
+  Switch,
+} from "solid-js";
 import { api } from "../api.ts";
 import type { OpenFn } from "../App.tsx";
+import { saveDraft } from "../drafts.ts";
 import { hostName, hostOfProject, isOffline } from "../hosts.ts";
 import { debounce, emitLocal, inboxFor, isWorking, live, onLiveEvent, permissionsFor } from "../live.ts";
 import { windowFocused } from "../notify.ts";
 import { reconciled } from "../reconciled.ts";
 import { activeElsewhere as ranElsewhere, stateOf } from "../state.ts";
 import { ago } from "../time.ts";
-import { projectName, sessionTitle } from "../titles.ts";
+import { loadSessionTitles, projectName, sessionTitle } from "../titles.ts";
 import { canUnload, take, useChildren } from "../workspace.ts";
 import { Composer, type ComposerControl } from "./Composer.tsx";
 import { AgentsChip } from "./AgentMap.tsx";
@@ -157,6 +170,41 @@ export function SessionView(props: {
     }
   };
 
+  // ── Форк ──
+  const forkedFrom = () => summary()?.forkedFrom;
+  // Заголовок исходной сессии для «форк от …» — из списка сессий проекта.
+  createEffect(() => {
+    const from = forkedFrom();
+    if (from && !sessionTitle(from)) void loadSessionTitles(props.projectId);
+  });
+  /** Индекс последнего сообщения человека: ответы после него — текущий ход. */
+  const lastPromptAt = createMemo(() => {
+    const items = detail.latest?.items ?? [];
+    for (let i = items.length - 1; i >= 0; i--) if (items[i]!.kind === "user") return i;
+    return -1;
+  });
+  const [forking, setForking] = createSignal(false);
+  /**
+   * Форк до точки элемента. У сообщения человека форк кончается перед ним, а сам текст
+   * уходит в черновик форка — переписать и отправить (первое сообщение — обычный resume).
+   */
+  const fork = async (item: ForkableItem, e: MouseEvent) => {
+    if (!item.forkAt || forking()) return;
+    setForking(true);
+    setActionError(undefined);
+    try {
+      const res = await api.fork(props.projectId, props.sessionId, item.forkAt);
+      if (item.kind === "user") saveDraft(`session:${res.sessionId}`, { text: item.text, images: [] });
+      props.onOpen({ projectId: res.projectId, sessionId: res.sessionId }, e);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setForking(false);
+    }
+  };
+  /** Ответ текущего хода, пока агент работает: ход не закончен. */
+  const forkBlocked = (index: number) => forking() || offline() || (busy() && index > lastPromptAt());
+
   const openParent = () => {
     const id = parentId();
     if (id) props.onOpen({ projectId: parentProjectId(), sessionId: id });
@@ -208,6 +256,20 @@ export function SessionView(props: {
               <button class="link" onClick={openParent}>
                 из «{sessionTitle(parentId()!) ?? "дирижёра"}»
               </button>
+            </Show>
+            <Show when={forkedFrom()}>
+              {(from) => (
+                <>
+                  <span>·</span>
+                  <button
+                    class="link"
+                    title="Открыть исходную сессию"
+                    onClick={(e) => props.onOpen({ projectId: props.projectId, sessionId: from() }, e)}
+                  >
+                    форк от «{sessionTitle(from()) ?? from().slice(0, 8)}»
+                  </button>
+                </>
+              )}
             </Show>
           </div>
         </div>
@@ -300,7 +362,13 @@ export function SessionView(props: {
           when={detail.latest}
           fallback={<div class="empty">{loadError() ?? (session() ? "Агент запускается…" : "Загрузка…")}</div>}
         >
-          {(d) => <For each={d().items}>{(item) => <FeedItem item={item} />}</For>}
+          {(d) => (
+            <For each={d().items}>
+              {(item, i) => (
+                <FeedItem item={item} onFork={(it, e) => void fork(it, e)} forkDisabled={forkBlocked(i())} />
+              )}
+            </For>
+          )}
         </Show>
         <For each={permissions()}>{(p) => <PermissionCard request={p} />}</For>
         <Show when={session()?.status === "running" || session()?.status === "starting"}>
@@ -461,14 +529,48 @@ function CopyButton(props: { text: string; title?: string }) {
   );
 }
 
-export function FeedItem(props: { item: SessionItem }) {
+type ForkableItem = Extract<SessionItem, { kind: "user" | "assistant" }>;
+
+/** Кнопка форка у сообщения: у человека — «до этого сообщения», у агента — «отсюда». */
+function ForkButton(props: { item: ForkableItem; disabled?: boolean; onFork: (item: ForkableItem, e: MouseEvent) => void }) {
+  const user = () => props.item.kind === "user";
+  return (
+    <button
+      class="copy"
+      disabled={props.disabled}
+      title={
+        props.disabled
+          ? "Ход ещё идёт: форкнуть можно, когда агент закончит"
+          : user()
+            ? "Новая сессия с историей до этого сообщения; его текст — в черновике, можно переписать (Ctrl — в соседней панели)"
+            : "Новая сессия с историей по конец этого хода (Ctrl — в соседней панели)"
+      }
+      onClick={(e) => props.onFork(props.item, e)}
+    >
+      {user() ? "форк до" : "форк отсюда"}
+    </button>
+  );
+}
+
+export function FeedItem(props: {
+  item: SessionItem;
+  /** Нет — форк не предлагается (лента субагента). */
+  onFork?: (item: ForkableItem, e: MouseEvent) => void;
+  forkDisabled?: boolean;
+}) {
+  const forkable = (item: ForkableItem) => !!(props.onFork && item.forkAt);
   return (
     <Switch>
       <Match when={props.item.kind === "user" && props.item}>
         {(item) => (
           <div class="msg-user">
             {item().text}
-            <CopyButton text={item().text} />
+            <div class="msg-actions">
+              <Show when={forkable(item())}>
+                <ForkButton item={item()} disabled={props.forkDisabled} onFork={(it, e) => props.onFork?.(it, e)} />
+              </Show>
+              <CopyButton text={item().text} />
+            </div>
           </div>
         )}
       </Match>
@@ -476,7 +578,12 @@ export function FeedItem(props: { item: SessionItem }) {
         {(item) => (
           <div class="msg-assistant">
             <Markdown text={item().text} />
-            <CopyButton text={item().text} title="Копировать ответ (markdown)" />
+            <div class="msg-actions">
+              <Show when={forkable(item())}>
+                <ForkButton item={item()} disabled={props.forkDisabled} onFork={(it, e) => props.onFork?.(it, e)} />
+              </Show>
+              <CopyButton text={item().text} title="Копировать ответ (markdown)" />
+            </div>
           </div>
         )}
       </Match>

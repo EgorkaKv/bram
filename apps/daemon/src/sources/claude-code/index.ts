@@ -10,8 +10,10 @@ import type {
   SessionDetail,
   SessionSummary,
 } from "@bram/protocol";
+import { HttpError } from "../../http.ts";
 import { readHead, readLinesFrom, readTail } from "../../util/lines.ts";
 import type { AgentSource } from "../types.ts";
+import { forkClaudeSession } from "./fork.ts";
 import { ClaudeSessionParser, cleanUserText, type TaskTrack } from "./parser.ts";
 import { spinnerVerbs } from "./spinner.ts";
 
@@ -39,6 +41,7 @@ interface CachedSummary {
   title: string;
   lastPrompt?: string;
   cwd?: string;
+  forkedFrom?: string;
 }
 
 interface CachedParse {
@@ -87,6 +90,8 @@ export class ClaudeCodeSource implements AgentSource {
   private readonly metas = new Map<string, { mtimeMs: number; meta: SubagentMeta }>();
   /** Хвост лога субагента: токены последнего ответа и время первой записи. */
   private readonly agentTails = new Map<string, { size: number; tokens?: number; startedAt?: string }>();
+  /** Идущий разбор файла по пути (см. parse). */
+  private readonly parsing = new Map<string, Promise<void>>();
 
   constructor(private readonly root = join(homedir(), ".claude", "projects")) {}
 
@@ -127,6 +132,7 @@ export class ClaudeCodeSource implements AgentSource {
     const parsed = await this.parse(path, this.parses);
     if (!parsed) return null;
     const { parser, size, mtimeMs } = parsed;
+    parser.syncForkPoints();
 
     const file: FileStat = { path, id: sessionId, size, mtimeMs };
     const summary = await this.toSessionSummary(projectId, file);
@@ -138,6 +144,20 @@ export class ClaudeCodeSource implements AgentSource {
       totalItems: parser.items.length,
       usage: parser.usage,
     };
+  }
+
+  async fork(projectId: string, sessionId: string, upToMessageId: string): Promise<string | null> {
+    if (!isSafeSegment(projectId) || !isSafeSegment(sessionId)) return null;
+    const parsed = await this.parse(join(this.root, projectId, `${sessionId}.jsonl`), this.parses);
+    if (!parsed) return null;
+    // Только точки, которые лента сама предлагает: не посреди хода с висящим tool_use.
+    parsed.parser.syncForkPoints();
+    if (!parsed.parser.items.some((i) => (i.kind === "user" || i.kind === "assistant") && i.forkAt === upToMessageId)) {
+      throw new HttpError(409, "Отсюда форкать нельзя: ход не закончен или точка устарела");
+    }
+    const cwd = await this.resolveCwd(projectId);
+    if (!cwd) return null;
+    return forkClaudeSession(sessionId, upToMessageId, cwd);
   }
 
   async activeTask(projectId: string, sessionId: string): Promise<string | undefined> {
@@ -295,11 +315,32 @@ export class ClaudeCodeSource implements AgentSource {
     return entry;
   }
 
-  /** Инкрементальный разбор JSONL с сохранённого смещения; кэш — LRU по пути. */
-  private async parse(
+  /**
+   * Разборы по пути идут строго по очереди: два одновременных запроса (лента и карта
+   * агентов) иначе дочитывают файл с одного смещения в один парсер, и лента двоится.
+   */
+  private parse(
     path: string,
     cache: Map<string, CachedParse>,
     sidechain = false,
+  ): Promise<{ parser: ClaudeSessionParser; size: number; mtimeMs: number } | null> {
+    const next = (this.parsing.get(path) ?? Promise.resolve()).then(() => this.parseNow(path, cache, sidechain));
+    const done = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.parsing.set(path, done);
+    void done.then(() => {
+      if (this.parsing.get(path) === done) this.parsing.delete(path);
+    });
+    return next;
+  }
+
+  /** Инкрементальный разбор JSONL с сохранённого смещения; кэш — LRU по пути. */
+  private async parseNow(
+    path: string,
+    cache: Map<string, CachedParse>,
+    sidechain: boolean,
   ): Promise<{ parser: ClaudeSessionParser; size: number; mtimeMs: number } | null> {
     const st = await stat(path).catch(() => null);
     if (!st?.isFile()) return null;
@@ -410,6 +451,7 @@ export class ClaudeCodeSource implements AgentSource {
       lastPrompt: s.lastPrompt,
       updatedAt: new Date(file.mtimeMs).toISOString(),
       sizeBytes: file.size,
+      forkedFrom: s.forkedFrom,
     };
   }
 
@@ -428,6 +470,8 @@ export class ClaudeCodeSource implements AgentSource {
       lastJsonString(head, "aiTitle");
     const lastPrompt = lastJsonString(tail, "lastPrompt") ?? lastJsonString(head, "lastPrompt");
     const cwd = firstJsonString(head, "cwd") ?? firstJsonString(tail, "cwd");
+    // SDK forkSession пишет forkedFrom в каждую запись форка, начиная с первой.
+    const forkedFrom = /"forkedFrom":\{[^{}]*?"sessionId":"([A-Za-z0-9-]+)"/.exec(head)?.[1];
 
     const summary: CachedSummary = {
       size: file.size,
@@ -435,6 +479,7 @@ export class ClaudeCodeSource implements AgentSource {
       title: title ?? firstUserPrompt(head) ?? lastPrompt ?? "Без названия",
       lastPrompt,
       cwd,
+      forkedFrom,
     };
     this.summaries.set(file.path, summary);
     return summary;

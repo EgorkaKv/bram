@@ -2,6 +2,10 @@ import type { AgentTaskStatus, SessionItem, SessionUsage } from "@bram/protocol"
 
 type ToolItem = Extract<SessionItem, { kind: "tool" }>;
 type SystemItem = Extract<SessionItem, { kind: "system" }>;
+type MessageItem = Extract<SessionItem, { kind: "user" | "assistant" }>;
+
+/** Записи цепочки сообщений: их uuid годится как точка форка. */
+const CHAIN_TYPES = new Set(["user", "assistant", "system", "attachment"]);
 
 const MAX_INPUT = 4_000;
 const MAX_OUTPUT = 8_000;
@@ -79,6 +83,14 @@ export class ClaudeSessionParser {
   private compact?: { item: SystemItem; command?: boolean };
   /** Имя локальной команды, чей вывод ещё не пришёл. */
   private lastCommand?: string;
+  /** uuid последней записи основной цепочки: конец текущего хода (точка форка). */
+  private lastUuid?: string;
+  /** Ответы текущего хода: им ставится forkAt = конец хода. */
+  private turnReplies: MessageItem[] = [];
+  /** Вызовы инструментов текущего хода без результата: форкать посреди них нельзя. */
+  private readonly turnTools = new Set<string>();
+  /** Был ли уже ход (реплика человека) в основной цепочке. */
+  private hadTurn = false;
 
   /**
    * sidechain: разбирать записи с isSidechain — так пишутся логи субагентов
@@ -123,6 +135,39 @@ export class ClaudeSessionParser {
     } catch {
       return;
     }
+    this.handle(entry);
+    if (!this.opts.sidechain && !entry.isSidechain && CHAIN_TYPES.has(str(entry.type) ?? "")) {
+      this.lastUuid = str(entry.uuid) ?? this.lastUuid;
+    }
+  }
+
+  /**
+   * Точки форка у ответов текущего (последнего) хода: uuid последней записи хода,
+   * если в нём нет вызова без результата. Ход ещё может дописываться, поэтому
+   * зовётся перед каждой отдачей ленты; прошлые ходы закрываются в startTurn.
+   */
+  syncForkPoints(): void {
+    const at = this.turnTools.size ? undefined : this.lastUuid;
+    for (const item of this.turnReplies) {
+      if (at) item.forkAt = at;
+      else delete item.forkAt;
+    }
+  }
+
+  /**
+   * Новая реплика человека: закрыть прошлый ход и начать новый. true — до реплики есть
+   * законченный ход, и форк перед ней имеет смысл.
+   */
+  private startTurn(): boolean {
+    this.syncForkPoints();
+    const clean = this.hadTurn && this.turnTools.size === 0;
+    this.hadTurn = true;
+    this.turnReplies = [];
+    this.turnTools.clear();
+    return clean;
+  }
+
+  private handle(entry: Record<string, unknown>): void {
     switch (entry.type) {
       case "ai-title":
         this.aiTitle = str(entry.aiTitle) ?? this.aiTitle;
@@ -178,6 +223,7 @@ export class ClaudeSessionParser {
     if (name) {
       const args = plain ? plain.args : tagText(raw, "command-args")?.trim();
       const item: SessionItem = { kind: "user", id: this.id(entry), ts, text: args ? `${name} ${args}` : name };
+      if (!this.opts.sidechain) this.startTurn();
       const c = this.compact;
       if (name === "/compact" && c && !c.command) {
         // Claude Code пишет вызов /compact в лог уже после границы сжатия и сводки
@@ -204,7 +250,9 @@ export class ClaudeSessionParser {
     if (out) {
       // Многострочный вывод (таблица /context) — markdown как ответ агента,
       // короткий («Compaction canceled.») — служебной строкой.
-      this.push({ kind: out.includes("\n") ? "assistant" : "system", id: this.id(entry), ts, text: out });
+      const item: SessionItem = { kind: out.includes("\n") ? "assistant" : "system", id: this.id(entry), ts, text: out };
+      if (item.kind === "assistant" && !this.opts.sidechain) this.turnReplies.push(item);
+      this.push(item);
     }
     return true;
   }
@@ -245,7 +293,16 @@ export class ClaudeSessionParser {
       return;
     }
     this.firstPrompt ??= text;
-    this.push({ kind: "user", id: this.id(entry), ts, text });
+    const item: MessageItem = { kind: "user", id: this.id(entry), ts, text };
+    if (!this.opts.sidechain) {
+      // «Форк до этого сообщения»: форк кончается записью перед ним. Первое сообщение
+      // (перед ним только служебные записи) и сообщение после хода, оборванного на
+      // вызове, не форкаются.
+      const clean = this.startTurn();
+      const parent = str(entry.parentUuid);
+      if (clean && parent) item.forkAt = parent;
+    }
+    this.push(item);
   }
 
   /** Вывод `/context`: «**Model:** claude-opus-5-5 … **Tokens:** 29.7k / 1m (3%)». */
@@ -285,7 +342,11 @@ export class ClaudeSessionParser {
     for (const block of content as Record<string, unknown>[]) {
       if (block.type === "text") {
         const text = (str(block.text) ?? "").trim();
-        if (text) this.push({ kind: "assistant", id: this.id(entry), ts, text });
+        if (text) {
+          const item: MessageItem = { kind: "assistant", id: this.id(entry), ts, text };
+          if (!this.opts.sidechain) this.turnReplies.push(item);
+          this.push(item);
+        }
       } else if (block.type === "tool_use") {
         const input = (block.input ?? {}) as Record<string, unknown>;
         const handback = block.name === "SubagentHandback" ? str(input.message)?.trim() : undefined;
@@ -303,6 +364,7 @@ export class ClaudeSessionParser {
           input: truncate(JSON.stringify(input, null, 2), MAX_INPUT),
         };
         this.tools.set(item.id, item);
+        this.turnTools.add(item.id);
         this.push(item);
         this.onTaskToolUse(item.id, item.name, input, ts);
       }
@@ -311,6 +373,7 @@ export class ClaudeSessionParser {
 
   private onToolResult(block: Record<string, unknown>, result: unknown, ts: string | undefined): void {
     this.onTaskToolResult(block, result, ts);
+    this.turnTools.delete(str(block.tool_use_id) ?? "");
     const tool = this.tools.get(str(block.tool_use_id) ?? "");
     if (!tool) return;
     tool.output = truncate(resultText(block.content), MAX_OUTPUT);
